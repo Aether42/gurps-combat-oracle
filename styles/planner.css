@@ -88,3 +88,10 @@
 .gco-planner .gco-primary { min-width: 110px; background: var(--gco-accent); border-color: var(--gco-accent); color: #211910; font-weight: 700; }
 .gco-planner .gco-primary:not(:disabled):hover { background: #ffcf94; }
 .gco-planner .gco-primary:disabled { background: #3d4141; color: var(--gco-text); border-color: var(--gco-edge); opacity: .85; }
+
+#board.gco-plotting { cursor: crosshair; }
+.gco-queue { display: grid; gap: 5px; padding: 8px 9px; border: 1px solid var(--gco-edge); border-radius: 7px; }
+.gco-queue-row, .gco-queue-edit { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.gco-queue-edit { justify-content: flex-start; }
+.gco-execute { display: grid; gap: 4px; }
+.gco-execute p { font-size: 12px; }

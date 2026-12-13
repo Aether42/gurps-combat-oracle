@@ -1,11 +1,14 @@
 import { MANEUVERS, attackRollPreview, getAttacks, getHitLocations, getMoveAllowance, maneuverLabel, rangePenalty } from "./gurps.mjs";
-import { approach, drawApproach, formatDistance, samePlane, sceneTargetRows, weaponRange } from "./scene.mjs";
+import { approach, center, distance, drawApproach, formatDistance, samePlane, sceneTargetRows, weaponRange } from "./scene.mjs";
 import { Drafts, FILTERS, MODULE_ID, actingCombatant, canUsePlan } from "./state.mjs";
+import { assessRoute, position, samePosition, waypointAt } from "./movement.mjs";
+import { MapRoute } from "./map-route.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 let currentMove;
 let sceneYardFactor;
+let tokenForActor;
 let planner;
 
 function sceneMeasure() {
@@ -27,35 +30,46 @@ function maneuverExists(id) {
   return Boolean(globalThis.GURPS?.Maneuvers?.get?.(id));
 }
 
-function planOption(maneuver, model) {
-  const { token, target, attack, location, grid, units, factor } = model;
-  const allowance = getMoveAllowance(token.actor, maneuver.id, currentMove);
-  const toYards = value => value * factor;
+function draftAttack(model, attacks = getAttacks(model.token.actor)) {
+  return attacks.find(entry => entry.id === model.draft.attackId)
+    ?? (model.draft.attackId === null && attacks.length === 1 ? attacks[0] : null);
+}
+
+function forecast(model, attack, location, maneuver, measured) {
+  const { token, target, factor } = model;
   const weapon = weaponRange(attack);
-  const route = target && factor !== null
-    ? approach({ grid, token, target: target.token, allowance, weapon, toYards }) : null;
-  const measured = route?.remaining ?? target?.distance ?? null;
-  const yards = measured === null || factor === null ? null : toYards(measured);
-  const usableDistance = yards !== null && samePlane(token, target.token);
-  let roll = null;
-  let reason = "";
-  if (!attack) reason = "Choose a sheet attack in Advanced.";
-  else if (!target) reason = "Choose a target to check reach or range.";
-  else if (!usableDistance) reason = "Reach or range is unavailable for this scene position.";
-  else if (!weapon) reason = "The sheet needs a numeric reach or range for this attack.";
-  else if (!weapon.contains(yards)) reason = attack.kind === "melee" ? "Outside melee reach" : "Outside weapon range";
-  else {
-    const modifier = attack.kind === "melee" ? 0 : rangePenalty(yards);
-    roll = attackRollPreview(attack, location, maneuver.id, modifier);
-    if (!roll) reason = "The sheet needs a skill, hit location penalty, and applicable attack modifiers.";
+  if (!attack) return { reason: "Choose a sheet attack in Advanced." };
+  if (!target) return { reason: "Choose a target to check reach or range." };
+  if (measured == null || factor === null || !samePlane(token, target.token)) {
+    return { reason: "Reach or range is unavailable for this scene position." };
   }
+  if (!weapon) return { reason: "The sheet needs a numeric reach or range for this attack." };
+  const yards = measured * factor;
+  if (!weapon.contains(yards)) return { reason: attack.kind === "melee" ? "Outside melee reach" : "Outside weapon range" };
+  const modifier = attack.kind === "melee" ? 0 : rangePenalty(yards);
+  const roll = attackRollPreview(attack, location, maneuver, modifier);
+  return roll ? { roll } : { reason: "The sheet needs a skill, hit location penalty, and applicable attack modifiers." };
+}
+
+function planOption(maneuver, model, attack, location, onTurn, moved) {
+  const { token, target, draft, grid, units, factor } = model;
+  const allowance = getMoveAllowance(token.actor, maneuver.id, currentMove);
+  const queued = draft.route ? assessRoute(token, grid, draft.route, { allowance, factor, onTurn, preview: true }) : null;
+  const canForecastEndpoint = queued && !queued.reason && target;
+  const route = !queued && !moved && target && factor !== null
+    ? approach({ grid, token, target: target.token, allowance, weapon: weaponRange(attack), toYards: value => value * factor }) : null;
+  const measured = canForecastEndpoint ? distance(grid, queued.endpoint, center(target.token))
+    : (route?.remaining ?? target?.distance);
+  const { roll, reason } = forecast(model, attack, location, maneuver.id, measured);
   return {
-    ...maneuver, route, reason, skill: roll?.skill, probability: roll ? percent.format(roll.chance) : null,
+    ...maneuver, route, queued, canForecastEndpoint, reason, skill: roll?.skill, probability: roll ? percent.format(roll.chance) : null,
     movement: allowance === null ? "Move unavailable" : maneuver.id === "attack"
       ? `Step up to ${formatDistance(allowance)}` : `Move up to ${formatDistance(allowance)}`,
     summary: roll ? `ES ${roll.skill} · ${percent.format(roll.chance)}` : reason,
     routeDistance: route ? formatDistance(route.moved, units) : null,
-    routeRemaining: route ? formatDistance(route.remaining, units) : null
+    routeRemaining: route ? formatDistance(route.remaining, units) : null,
+    queuedCost: queued?.cost == null ? null : formatDistance(queued.cost, units),
+    queuedRange: canForecastEndpoint ? formatDistance(measured, units) : null
   };
 }
 
@@ -73,7 +87,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       target: TurnPlanner.#setTarget,
       use: TurnPlanner.#requestConfirmation,
       cancel: TurnPlanner.#cancelConfirmation,
-      confirm: TurnPlanner.#confirm
+      confirm: TurnPlanner.#confirm,
+      plot: TurnPlanner.#togglePlot,
+      undo: TurnPlanner.#undoWaypoint,
+      clear: TurnPlanner.#clearRoute,
+      move: TurnPlanner.#playMove,
+      roll: TurnPlanner.#rollAttack
     }
   };
 
@@ -88,8 +107,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #renderedKey = null;
   #confirmation = null;
   #applied = new Map();
-  #applying = false;
+  #movement = new Map();
+  #busy = null;
   #refreshPending = false;
+  #plotKey = null;
+  #map = new MapRoute();
 
   refresh(token, controlled) {
     if (controlled) this.#lastControlledId = token.id;
@@ -124,14 +146,38 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #available(model) {
-    return Boolean(model.key && !this.#applying && this.#applied.get(model.key) !== model.turn
+    return Boolean(model.key && !this.#busy && this.#applied.get(model.key)?.turn !== model.turn
       && game.combat?.id === model.combat.id
-      && canUsePlan(model.combat, model.combatant, model.token, model.target, maneuverExists(model.draft.maneuver)));
+      && canUsePlan(model.combat, model.combatant, model.token, model.target || model.draft.route,
+        maneuverExists(model.draft.maneuver)));
+  }
+
+  #onTurn(model) {
+    return model.combat.started && model.combat.combatant?.id === model.combatant.id;
+  }
+
+  #canExecute(model) {
+    if (!model.key || this.#busy || !this.#onTurn(model)
+      || game.combat?.id !== model.combat.id || (game.paused && !game.user.isGM)) return false;
+    const applied = this.#applied.get(model.key);
+    return applied?.turn === model.turn && applied.maneuver === model.draft.maneuver
+      && model.token.actor.system.conditions.maneuver === applied.maneuver;
+  }
+
+  #stopPlot() {
+    this.#plotKey = null;
+    this.#map.stopEditing();
+  }
+
+  clearCanvas() {
+    this.#stopPlot();
+    this.#map.clear();
   }
 
   #update(patch) {
-    const { key } = this.#selection();
-    if (!key || key !== this.#renderedKey || this.#applying) return;
+    const { key, turn } = this.#selection();
+    if (!key || key !== this.#renderedKey || this.#busy) return;
+    if (patch.maneuver && this.#applied.get(key)?.turn === turn) return;
     this.#drafts.update(key, patch);
     this.#confirmation = null;
     void this.render();
@@ -143,24 +189,32 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#confirmation = null;
       return { emptyMessage: model.emptyMessage };
     }
-    const { combat, combatant, token, key, draft, turn, target, targets, grid } = model;
+    const { combat, token, key, draft, turn, target, targets, grid } = model;
     const attackEntries = getAttacks(token.actor);
-    const attack = attackEntries.find(entry => entry.id === draft.attackId)
-      ?? (draft.attackId === null && attackEntries.length === 1 ? attackEntries[0] : null);
+    const attack = draftAttack(model, attackEntries);
     const locations = getHitLocations(target?.token.actor);
     const location = locations.find(entry => entry.id === draft.locationId);
+    const onTurn = this.#onTurn(model);
+    const movement = this.#movement.get(key);
+    const moved = movement?.turn === turn;
     const options = choices(MANEUVERS, draft.maneuver)
-      .map(maneuver => planOption(maneuver, { ...model, attack, location }));
+      .map(maneuver => planOption(maneuver, model, attack, location, onTurn, moved));
     const selected = options.find(option => option.selected);
     const canUse = this.#available(model);
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
-    const onTurn = combat.started && combat.combatant?.id === combatant.id;
+    const applied = this.#applied.get(key);
+    const confirmed = applied?.turn === turn;
+    const canExecute = this.#canExecute(model);
+    const actual = forecast(model, attack, location, draft.maneuver, target?.distance);
+    const rollReason = this.#rollReason(model, attack, actual);
     let status = this.#drafts.status(key);
-    if (this.#applying) status = "Applying maneuver…";
-    else if (this.#applied.get(key) === turn) status = "Maneuver confirmed for this turn";
+    if (this.#busy) status = this.#busy;
+    else if (confirmed && token.actor.system.conditions.maneuver !== applied.maneuver) status = "Restore the confirmed maneuver in the Game Aid";
+    else if (moved) status = movement.message;
+    else if (confirmed) status = "Maneuver confirmed for this turn";
     else if (!combat.started) status = "Waiting for combat to start";
     else if (!onTurn) status = "Waiting for your turn";
-    else if (!target) status = "Select a target to use the plan";
+    else if (!target && !draft.route) status = "Select a target or plot a path to use the plan";
     else if (game.combat?.id !== combat.id) status = "Switch the tracker to the active encounter";
     else if (!maneuverExists(draft.maneuver) || typeof token.setManeuver !== "function") status = "Game Aid maneuver unavailable";
 
@@ -169,18 +223,25 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       current: maneuverLabel(token.actor.system?.conditions?.maneuver),
       maneuvers: options, selected, attack, attacks: choices(attackEntries, attack?.id),
       locations: choices(locations, location?.id), locationMissing: !location,
-      target, picker: this.#pickerKey === key, editing: !this.#applying,
+      target, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing: !this.#busy && !confirmed,
       filters: choices(FILTERS.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), draft.filter),
       targets: targets.filter(entry => draft.filter === "all" || entry.filter === draft.filter)
         .map(entry => ({ ...entry, selected: entry.id === target?.id })),
       grid, gridName: grid.isHexagonal ? "Hex" : grid.isGridless ? "Gridless" : "Square",
-      canUse, status, confirming: this.#confirmation === turn
+      canUse, status, confirming: this.#confirmation === turn,
+      plotting: this.#plotKey === key, waypoints: draft.route?.points.length, hasRoute: Boolean(draft.route),
+      canMove: Boolean(canExecute && selected.queued && !selected.queued.reason),
+      canRoll: Boolean(canExecute && !rollReason),
+      executionHint: confirmed ? (rollReason || "Roll attack selects the draft target from the token’s current position.")
+        : "Confirm the maneuver on your turn to move or roll."
     };
   }
 
   _onRender(context, options) {
     super._onRender(context, options);
     this.#renderedKey = context.key ?? null;
+    if (this.#plotKey !== this.#renderedKey) this.#stopPlot();
+    this.#map.draw(context.selected?.queued);
     const part = this.element.querySelector(".gco-planner");
     part.addEventListener("change", event => {
       if (event.target.name === "maneuver") this.#update({ maneuver: event.target.value });
@@ -189,6 +250,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     const preview = part.querySelector("canvas");
     if (preview && context.selected?.route) drawApproach(preview, context.grid, context.selected.route);
+  }
+
+  _onClose(options) {
+    this.clearCanvas();
+    return super._onClose(options);
   }
 
   static #setView(_event, button) {
@@ -213,7 +279,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static #setTarget(_event, button) {
     const { key, targets, draft } = this.#selection();
-    if (!key || key !== this.#renderedKey || this.#applying) return;
+    if (!key || key !== this.#renderedKey || this.#busy) return;
     if (button.dataset.id === "") {
       this.#update({ targetId: "" });
       return;
@@ -243,7 +309,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const model = this.#selection();
     if (this.#confirmation !== model.turn || !this.#available(model)) return;
     this.#confirmation = null;
-    this.#applying = true;
+    this.#busy = "Applying maneuver…";
     void this.render();
     try {
       if (model.token.actor.system.conditions.maneuver !== model.draft.maneuver) {
@@ -252,12 +318,136 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (model.token.actor.system.conditions.maneuver !== model.draft.maneuver) {
         throw new Error("Game Aid did not report the selected maneuver as active.");
       }
-      this.#applied.set(model.key, model.turn);
+      this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver });
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver confirmation failed", error);
       ui.notifications?.error("The Game Aid could not confirm the maneuver. Check the Combat Tracker and try again.");
     } finally {
-      this.#applying = false;
+      this.#busy = null;
+      if (this.rendered) void this.render();
+    }
+  }
+
+  static #togglePlot() {
+    const { key } = this.#selection();
+    if (!key || key !== this.#renderedKey || this.#busy) return;
+    if (this.#plotKey === key) this.#stopPlot();
+    else {
+      this.#plotKey = key;
+      this.#map.start(point => this.#addWaypoint(point), () => {
+        this.#stopPlot();
+        void this.render();
+      });
+    }
+    void this.render();
+  }
+
+  #addWaypoint(point) {
+    const { key, grid, token, draft } = this.#selection();
+    if (!key || key !== this.#plotKey || key !== this.#renderedKey) return;
+    const origin = position(token.document);
+    const route = draft.route ?? { origin, points: [] };
+    if (!samePosition(route.origin, origin)) {
+      ui.notifications?.warn("Token position changed. Clear the path and plot it again.");
+      return;
+    }
+    const waypoint = waypointAt(token.document, point, grid.isGridless);
+    const previous = route.points.at(-1) ?? route.origin;
+    if (previous.x === waypoint.x && previous.y === waypoint.y) return;
+    this.#update({ route: { origin: route.origin, points: [...route.points, waypoint] } });
+  }
+
+  static #undoWaypoint() {
+    const route = this.#selection().draft?.route;
+    if (!route) return;
+    const points = route.points.slice(0, -1);
+    this.#update({ route: points.length ? { origin: route.origin, points } : null });
+  }
+
+  static #clearRoute() {
+    this.#update({ route: null });
+  }
+
+  static async #playMove() {
+    const model = this.#selection();
+    if (model.key !== this.#renderedKey || !this.#canExecute(model) || !model.draft.route) return;
+    const { key, turn, token, draft, grid, factor } = model;
+    const document = token.document;
+    const before = position(document);
+    const previousMoveId = document.movementHistory?.at(-1)?.movementId;
+    const allowance = getMoveAllowance(token.actor, draft.maneuver, currentMove);
+    const check = assessRoute(token, grid, draft.route, { allowance, factor, onTurn: true, preview: false });
+    if (check.reason) {
+      ui.notifications?.warn(check.reason);
+      return;
+    }
+    this.#stopPlot();
+    this.#busy = "Playing move…";
+    void this.render();
+    let completed = false;
+    try {
+      completed = await document.move(check.waypoints, { showRuler: true });
+      await token.movementAnimationPromise;
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Movement failed", error);
+    } finally {
+      const after = position(document);
+      const end = check.waypoints.at(-1);
+      const movementId = document.movementHistory?.at(-1)?.movementId;
+      const recordedMove = movementId && movementId !== previousMoveId;
+      if (completed || recordedMove || !samePosition(before, after)) {
+        this.#drafts.update(key, { route: null });
+        this.#movement.set(key, { turn, message: samePosition(after, { ...before, x: end.x, y: end.y })
+          ? "Move complete" : "Move stopped. Attack preview uses the actual position." });
+      } else {
+        ui.notifications?.warn("Foundry prevented the move. Check the scene and try again.");
+      }
+      this.#busy = null;
+      if (this.rendered) void this.render();
+    }
+  }
+
+  #rollReason(model, attack, actual) {
+    if (!actual.roll) return actual.reason;
+    if (typeof globalThis.GURPS?.performAction !== "function") return "The Game Aid attack workflow is unavailable.";
+    if (tokenForActor && tokenForActor(model.token.actor)?.id !== model.token.id) return "The Game Aid resolves this linked actor to another token.";
+    const actor = model.token.actor;
+    const entry = foundry.utils.getProperty(actor, `system.${attack.id}`);
+    if (GURPS.findAttack?.(actor.system, attack.label, attack.kind === "melee", attack.kind === "ranged") !== entry) {
+      return "Use the Game Aid sheet to roll this attack. Its name or mode is ambiguous.";
+    }
+    return "";
+  }
+
+  static async #rollAttack(event) {
+    const model = this.#selection();
+    if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+    const { token, target, draft } = model;
+    const attack = draftAttack(model);
+    const location = getHitLocations(target?.token.actor).find(entry => entry.id === draft.locationId);
+    const actual = forecast(model, attack, location, draft.maneuver, target?.distance);
+    const reason = this.#rollReason(model, attack, actual);
+    if (reason) {
+      ui.notifications?.warn(reason);
+      return;
+    }
+    this.#stopPlot();
+    this.#busy = "Opening Game Aid attack…";
+    void this.render();
+    try {
+      target.token.setTarget(true, { releaseOthers: true });
+      const penalty = location.penalty;
+      const blindroll = event.ctrlKey || event.metaKey || (event.shiftKey && game.settings.get("gurps", "shift-click-blind"));
+      await GURPS.performAction({
+        type: "attack", name: attack.label, orig: attack.label, isMelee: attack.kind === "melee",
+        isRanged: attack.kind === "ranged", itemPath: `@system.${attack.id}`, blindroll,
+        mod: penalty ? String(penalty) : undefined, desc: "Planned hit location"
+      }, token.actor, event);
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Attack failed", error);
+      ui.notifications?.error("The Game Aid could not open the attack roll.");
+    } finally {
+      this.#busy = null;
       if (this.rendered) void this.render();
     }
   }
@@ -277,11 +467,13 @@ Hooks.once("init", () => {
     };
   });
   Hooks.on("controlToken", (token, controlled) => planner?.refresh(token, controlled));
-  for (const hook of ["canvasReady", "canvasTearDown", "sightRefresh", "visibilityRefresh", "renderCombatTracker",
+  Hooks.on("canvasTearDown", () => planner?.clearCanvas());
+  for (const hook of ["canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",
     "deleteCombatant", "createToken", "updateToken", "deleteToken", "updateActor", "createItem", "updateItem",
     "deleteItem", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect", "updateScene", "updateWall",
-    "createWall", "deleteWall", "updateSetting"]) {
+    "createWall", "deleteWall", "createRegion", "updateRegion", "deleteRegion", "createRegionBehavior",
+    "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, () => planner?.refresh());
   }
 });
@@ -289,10 +481,11 @@ Hooks.once("init", () => {
 Hooks.once("ready", async () => {
   if (game.system.id !== "gurps") return;
   const systemFile = path => new URL(`../../../systems/gurps/module/${path}`, import.meta.url).href;
-  const [movement, lengths] = await Promise.allSettled([
-    import(systemFile("actor/move.js")), import(systemFile("data/common/length.js"))
+  const [movement, lengths, tokens] = await Promise.allSettled([
+    import(systemFile("actor/move.js")), import(systemFile("data/common/length.js")), import(systemFile("utilities/token.js"))
   ]);
   if (movement.status === "fulfilled") currentMove = movement.value.currentMove;
+  if (tokens.status === "fulfilled") tokenForActor = tokens.value.getTokenForActor;
   if (lengths.status === "fulfilled") {
     const { Length } = lengths.value;
     sceneYardFactor = units => {

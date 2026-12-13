@@ -14,7 +14,7 @@
 
     {{#if advanced}}
       <div class="gco-fields">
-        <label>Maneuver <select name="maneuver" {{#unless editing}}disabled{{/unless}}>
+        <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
           {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
         </select></label>
         <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
@@ -30,7 +30,7 @@
       <div class="gco-intent"><span class="gco-muted">Intent</span><strong>Close in and attack</strong></div>
       <div class="gco-comparison" role="group" aria-label="Draft maneuver">
         {{#each maneuvers}}
-          <button type="button" data-action="maneuver" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}" {{#unless ../editing}}disabled{{/unless}}>
+          <button type="button" data-action="maneuver" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}" {{#unless ../maneuverEditing}}disabled{{/unless}}>
             <strong>{{label}}</strong><span>{{movement}}</span>
             {{#if probability}}<small>{{summary}}</small>{{else}}
               {{#if ../attack}}{{#if ../target}}<small>{{reason}}</small>{{else}}<small>{{tradeoff}}</small>{{/if}}
@@ -71,6 +71,25 @@
       </div>
     </section>
 
+    <section class="gco-queue" aria-label="Queued movement">
+      <div class="gco-queue-row">
+        <strong>Queued movement</strong>
+        <button type="button" data-action="plot" aria-pressed="{{#if plotting}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
+          {{#if plotting}}Done plotting{{else}}{{#if hasRoute}}Edit path{{else}}Plot path{{/if}}{{/if}}
+        </button>
+      </div>
+      {{#if plotting}}<p class="gco-muted">Click the map to add waypoints. Press Escape to finish plotting.</p>{{/if}}
+      {{#if hasRoute}}
+        <p>{{waypoints}} {{#if (eq waypoints 1)}}waypoint{{else}}waypoints{{/if}}{{#if selected.queuedCost}} · {{selected.queuedCost}} movement cost{{/if}}</p>
+        {{#if selected.queued.reason}}<p class="gco-missing" role="status">{{selected.queued.reason}}</p>{{/if}}
+        {{#if selected.queuedRange}}<p class="gco-muted">{{target.distanceText}} now · {{selected.queuedRange}} from queued endpoint</p>{{/if}}
+        <div class="gco-queue-edit">
+          <button type="button" class="gco-link" data-action="undo" {{#unless editing}}disabled{{/unless}}>Undo waypoint</button>
+          <button type="button" class="gco-link" data-action="clear" {{#unless editing}}disabled{{/unless}}>Clear path</button>
+        </div>
+      {{/if}}
+    </section>
+
     {{#if selected.route}}
       <div class="gco-route">
         <canvas width="260" height="140" role="img" aria-label="{{gridName}} grid showing the suggested approach"></canvas>
@@ -81,7 +100,7 @@
 
     {{#if advanced}}
       <section class="gco-preview" aria-label="Attack roll preview">
-        <h3>{{#if selected.route}}Attack roll after approach{{else}}Attack roll at current position{{/if}}</h3>
+        <h3>{{#if selected.canForecastEndpoint}}Attack roll from queued endpoint{{else}}{{#if selected.route}}Attack roll after approach{{else}}Attack roll at current position{{/if}}{{/if}}</h3>
         {{#if selected.probability}}
           <div class="gco-stats">
             <div><strong>{{selected.skill}}</strong><span>Effective skill</span></div>
@@ -95,7 +114,7 @@
 
     {{#if confirming}}
       <section class="gco-confirm" aria-label="Confirm maneuver">
-        <p>Apply <strong>{{selected.label}}</strong> to <strong>{{actorName}}</strong>? Move and roll from the usual Foundry controls.</p>
+        <p>Apply <strong>{{selected.label}}</strong> to <strong>{{actorName}}</strong>?</p>
         <div><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">Confirm maneuver</button></div>
       </section>
     {{else}}
@@ -104,5 +123,12 @@
         <button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>Use plan</button>
       </footer>
     {{/if}}
+    <section class="gco-execute" aria-label="Execute plan">
+      <div class="gco-segments">
+        <button type="button" data-action="move" {{#unless canMove}}disabled{{/unless}}>Play move</button>
+        <button type="button" data-action="roll" {{#unless canRoll}}disabled{{/unless}}>Roll attack</button>
+      </div>
+      <p class="gco-muted">{{executionHint}}</p>
+    </section>
   {{/if}}
 </section>

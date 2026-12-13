@@ -1,4 +1,5 @@
 import { defaultTargetFilter } from "./gurps.mjs";
+import { readRoute } from "./movement.mjs";
 
 export const MODULE_ID = "gurps-combat-oracle";
 export const INTENT = "close-in-and-attack";
@@ -7,7 +8,7 @@ export const FILTERS = ["hostile", "neutral", "friendly", "all"];
 export function newDraft() {
   return {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
-    filter: defaultTargetFilter(INTENT)
+    filter: defaultTargetFilter(INTENT), route: null
   };
 }
 
@@ -17,9 +18,9 @@ export function actingCombatant(entries, lastControlledId) {
     ?? (entries.length === 1 ? entries[0] : null);
 }
 
-export function canUsePlan(combat, combatant, token, target, maneuverAvailable) {
+export function canUsePlan(combat, combatant, token, draftComplete, maneuverAvailable) {
   return Boolean(combat?.active && combat.started && combat.combatant?.id === combatant?.id
-    && token?.isOwner && token.actor?.isOwner && target && maneuverAvailable
+    && token?.isOwner && token.actor?.isOwner && draftComplete && maneuverAvailable
     && typeof token.setManeuver === "function");
 }
 
@@ -41,6 +42,7 @@ export class Drafts {
       }
       if (data?.maneuver === "move_and_attack") draft.maneuver = data.maneuver;
       if (FILTERS.includes(data?.filter)) draft.filter = data.filter;
+      draft.route = readRoute(data?.route);
       this.#drafts.set(key, draft);
     }
     return this.#drafts.get(key);
