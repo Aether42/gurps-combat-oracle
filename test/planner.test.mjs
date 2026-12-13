@@ -1,15 +1,72 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hitChance, locationDR, penetrationPreview, sheetDamage } from "../scripts/attack-comparison.mjs";
 import { attackChance, attackRollPreview, defaultTargetFilter, getAttacks, getMoveAllowance } from "../scripts/gurps.mjs";
 import { approach, sceneTargetRows, weaponRange } from "../scripts/scene.mjs";
 import { Drafts, actingCombatant, canUsePlan } from "../scripts/state.mjs";
 
 test("3d6 uses the automatic failures and standard attack minimum", () => {
   assert.equal(attackChance(2), 0);
-  assert.equal(attackChance(3), 1 / 216);
+  assert.equal(attackChance(3), 4 / 216);
   assert.equal(attackChance(9), 81 / 216);
   assert.equal(attackChance(14), 196 / 216);
   assert.equal(attackChance(30), 212 / 216);
+});
+
+test("Rapid Strike models each melee attack and is unavailable in Move and Attack", () => {
+  const melee = { level: 14, kind: "melee" };
+  const torso = { penalty: 0 };
+  const rapid = attackRollPreview(melee, torso, "attack", 0, "rapid");
+  assert.equal(rapid.skill, 8);
+  assert.equal(rapid.chance, 56 / 216);
+  assert.equal(attackRollPreview(melee, torso, "move_and_attack", 0, "rapid"), null);
+  assert.equal(attackRollPreview({ ...melee, kind: "ranged" }, torso, "attack", 0, "rapid"), null);
+});
+
+test("Telegraphic Attack improves the attack roll and defense without expanding the critical range", () => {
+  const melee = { level: 15, kind: "melee" };
+  const torso = { penalty: 0 };
+  const normal = attackRollPreview(melee, torso, "attack", 0);
+  const telegraphic = attackRollPreview(melee, torso, "attack", 0, "telegraphic");
+  assert.equal(telegraphic.skill, 19);
+  assert.equal(telegraphic.chance, 212 / 216);
+  assert.equal(telegraphic.criticalChance, normal.criticalChance);
+  assert.equal(telegraphic.criticalChance, 10 / 216);
+  assert.equal(hitChance(telegraphic, null), telegraphic.chance);
+  assert.equal(hitChance(telegraphic, 8), telegraphic.criticalChance + (telegraphic.chance - telegraphic.criticalChance) / 2);
+  assert.ok(hitChance(telegraphic, 8) < hitChance(normal, 8));
+  assert.equal(attackRollPreview(melee, torso, "move_and_attack", 0, "telegraphic").skill, 9);
+  assert.equal(attackRollPreview({ ...melee, kind: "ranged" }, torso, "attack", 0, "telegraphic"), null);
+});
+
+test("location DR distinguishes known zero, damage-type overrides, and an unresolved split", () => {
+  const actor = { system: { hitlocations: {
+    "00000": { where: "Torso", dr: 6, import: 4, split: { cut: 2, imp: 0 } },
+    "00001": { where: "Face", dr: "0" },
+    "00002": { where: "Skull", dr: "8/3" }
+  } } };
+  assert.deepEqual(locationDR(actor, "Torso", "cr"), { label: "6", value: 6 });
+  assert.deepEqual(locationDR(actor, "Torso", "cut"), { label: "2", value: 2 });
+  assert.deepEqual(locationDR(actor, "Torso", "imp"), { label: "0", value: 0 });
+  assert.deepEqual(locationDR(actor, "Torso"), { label: "Varies by damage type", value: null });
+  assert.deepEqual(locationDR(actor, "Face", "cut"), { label: "0", value: 0 });
+  assert.deepEqual(locationDR(actor, "Skull", "cut"), { label: "8/3", value: null });
+  assert.equal(locationDR(actor, "Neck", "cut"), null);
+});
+
+test("a normal hit uses sheet dice, armor divisor, half damage, and a penetrating threshold", () => {
+  const actor = { system: { swing: "1d-1" } };
+  const gurps = { parselink: () => ({ action: { type: "deriveddamage", derivedformula: "sw",
+    formula: "+3(2)", damagetype: "cut" } }) };
+  const { type, profile } = sheetDamage({ damage: "sw+3(2) cut" }, actor, gurps);
+  assert.equal(type, "cut");
+  assert.deepEqual(profile, { count: 1, flat: 2, armorDivisor: 2, minimum: 1, multiplier: 1 });
+  assert.deepEqual(penetrationPreview(profile, 6, 2, false), { chance: 4 / 6, effectiveDR: 3 });
+  assert.deepEqual(penetrationPreview(profile, 6, 1, true), { chance: 1 / 6, effectiveDR: 3 });
+  assert.equal(weaponRange({ kind: "ranged", range: "10/50" }).halfDamage, 10);
+  assert.equal(weaponRange({ kind: "ranged", range: "50" }).halfDamage, null);
+  const special = { parselink: () => ({ action: { type: "damage", formula: "2d", damagetype: "cr", extdamagetype: "ex" } }) };
+  assert.deepEqual(sheetDamage({ damage: "2d cr ex" }, actor, special), { type: "cr" });
 });
 
 test("Move and Attack caps melee skill and applies ranged Bulk without the melee cap", () => {
@@ -122,6 +179,29 @@ test("drafts restore independently and continue in memory if storage is unavaila
   assert.equal(drafts.get("first").targetId, "brigand");
   assert.equal(drafts.status("first"), "Draft saved for this session");
   delete globalThis.localStorage;
+});
+
+test("a pin keeps its attack, location, maneuver and option across draft edits and reload", () => {
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  try {
+    values.set("legacy", JSON.stringify({ attackId: "melee.00000" }));
+    const drafts = new Drafts();
+    assert.equal(drafts.get("legacy").pinned, null);
+    assert.equal(drafts.get("legacy").attackOption, "standard");
+    const pin = { attackId: "melee.00000", locationId: "Torso", maneuver: "attack", attackOption: "standard" };
+    drafts.update("legacy", { pinned: pin });
+    drafts.update("legacy", { attackId: "melee.00001", locationId: "Face", attackOption: "telegraphic",
+      defenseScore: 0, damageThreshold: 3 });
+    const reloaded = new Drafts();
+    assert.deepEqual(reloaded.get("legacy").pinned, pin);
+    assert.equal(reloaded.get("legacy").attackOption, "telegraphic");
+    assert.equal(reloaded.get("legacy").defenseScore, 0);
+    assert.equal(reloaded.get("legacy").damageThreshold, 3);
+    assert.equal(reloaded.get("another combatant").pinned, null);
+  } finally {
+    delete globalThis.localStorage;
+  }
 });
 
 test("a one-yard step toward a guard two yards away previews an endpoint in reach", () => {

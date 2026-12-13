@@ -1,4 +1,6 @@
-import { MANEUVERS, attackRollPreview, getAttacks, getHitLocations, getMoveAllowance, maneuverLabel, rangePenalty } from "./gurps.mjs";
+import { ATTACK_OPTIONS, MANEUVERS, attackOptionReason, attackRollPreview, getAttacks, getHitLocations, getMoveAllowance,
+  maneuverLabel, number, rangePenalty } from "./gurps.mjs";
+import { hitChance, locationDR, penetrationPreview, sheetDamage } from "./attack-comparison.mjs";
 import { approach, center, distance, drawApproach, formatDistance, samePlane, sceneTargetRows, weaponRange } from "./scene.mjs";
 import { Drafts, FILTERS, MODULE_ID, actingCombatant, canUsePlan } from "./state.mjs";
 import { assessRoute, position, samePosition, waypointAt } from "./movement.mjs";
@@ -81,11 +83,14 @@ async function whisperPlan(model) {
   }
 }
 
-function forecast(model, attack, location, maneuver, measured) {
+function forecast(model, attack, location, maneuver, measured, option = "standard") {
   const { token, target, factor } = model;
   const weapon = weaponRange(attack);
   if (!attack) return { reason: "Choose a sheet attack." };
   if (!target) return { reason: "Choose a target to check reach or range." };
+  if (!location) return { reason: "Choose a hit location on this target." };
+  const optionReason = attackOptionReason(attack, maneuver, option);
+  if (optionReason) return { reason: optionReason };
   if (measured == null || factor === null || !samePlane(token, target.token)) {
     return { reason: "Reach or range is unavailable for this scene position." };
   }
@@ -93,7 +98,7 @@ function forecast(model, attack, location, maneuver, measured) {
   const yards = measured * factor;
   if (!weapon.contains(yards)) return { reason: attack.kind === "melee" ? "Outside melee reach" : "Outside weapon range" };
   const modifier = attack.kind === "melee" ? 0 : rangePenalty(yards);
-  const roll = attackRollPreview(attack, location, maneuver, modifier);
+  const roll = attackRollPreview(attack, location, maneuver, modifier, option);
   return roll ? { roll } : { reason: "The sheet needs a skill, hit location penalty, and applicable attack modifiers." };
 }
 
@@ -109,7 +114,8 @@ function planOption(maneuver, model, attack, location, activeManeuver, moved) {
     : (route?.remaining ?? target?.distance);
   const { roll, reason } = forecast(model, attack, location, maneuver.id, measured);
   return {
-    ...maneuver, route, queued, canForecastEndpoint, countSpent, reason, skill: roll?.skill, probability: roll ? percent.format(roll.chance) : null,
+    ...maneuver, route, queued, canForecastEndpoint, countSpent, measured, reason,
+    probability: roll ? percent.format(roll.chance) : null,
     movement: allowance === null ? "Move unavailable" : maneuver.id === "attack"
       ? `Step up to ${formatDistance(allowance)}` : `Move up to ${formatDistance(allowance)}`,
     summary: roll ? `ES ${roll.skill} · ${percent.format(roll.chance)}` : reason,
@@ -118,6 +124,33 @@ function planOption(maneuver, model, attack, location, activeManeuver, moved) {
     queuedCost: queued?.cost == null ? null : formatDistance(queued.cost, units),
     queuedBudget: queued?.remaining == null ? null : formatDistance(queued.remaining),
     queuedRange: canForecastEndpoint ? formatDistance(measured, units) : null
+  };
+}
+
+function comparisonCard(model, { title, attack, location, maneuver, option, projection, defender, damage }) {
+  const { token, target, units, factor, draft } = model;
+  const { measured, canForecastEndpoint, route } = projection;
+  const { roll, reason } = forecast(model, attack, location, maneuver, measured, option);
+  const armor = locationDR(defender, location?.id, damage.type);
+  const weapon = weaponRange(attack);
+  const rangeKnown = measured != null && factor !== null && target && samePlane(token, target.token);
+  const halfDamage = weapon?.halfDamage != null && rangeKnown && measured * factor >= weapon.halfDamage;
+  const compareDamage = damage.profile && armor?.value != null && (attack.kind === "melee" || (weapon && rangeKnown));
+  const penetration = compareDamage ? penetrationPreview(damage.profile, armor.value, draft.damageThreshold, halfDamage) : null;
+  const rangeLabel = canForecastEndpoint ? "Queued endpoint" : route ? "Suggested approach" : "Current position";
+  const defense = draft.defenseScore;
+  const optionLabel = ATTACK_OPTIONS.find(entry => entry.id === option).label;
+  return {
+    title, weapon: attack?.label, location: location?.id, optionLabel,
+    maneuver: maneuverLabel(maneuver), rapid: option === "rapid", damage: attack?.damage,
+    position: measured == null ? null : `${rangeLabel} · ${formatDistance(measured, units)}`,
+    armor: armor?.label ?? "Unknown",
+    effectiveDR: penetration && penetration.effectiveDR !== armor.value ? String(penetration.effectiveDR) : null,
+    halfDamage, reason: !attack && title === "Pinned" ? "Pinned sheet attack unavailable." : reason,
+    skill: roll?.skill, attackChance: roll ? percent.format(roll.chance) : null,
+    hitChance: roll ? percent.format(hitChance(roll, defense)) : null,
+    defense: roll && defense !== null ? `Defense ${defense + roll.defenseBonus}` : null,
+    penetration: penetration ? percent.format(penetration.chance) : null
   };
 }
 
@@ -133,6 +166,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       picker: TurnPlanner.#togglePicker,
       filter: TurnPlanner.#setFilter,
       target: TurnPlanner.#setTarget,
+      pinAttack: TurnPlanner.#pinAttack,
+      clearPin: TurnPlanner.#clearPin,
       use: TurnPlanner.#requestConfirmation,
       cancel: TurnPlanner.#cancelConfirmation,
       confirm: TurnPlanner.#confirm,
@@ -288,6 +323,34 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const canExecute = this.#canExecute(model);
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance);
     const rollReason = this.#rollReason(model, attack, actual);
+    let comparison = null;
+    let locationOptions = locations;
+    if (this.#advanced) {
+      const targetActor = target?.token.actor;
+      const defender = game.user.isGM || targetActor?.testUserPermission?.(game.user, "OBSERVER") ? targetActor : null;
+      const damage = sheetDamage(attack, token.actor);
+      locationOptions = locations.map(entry => {
+        const armor = locationDR(defender, entry.id, damage.type);
+        return armor ? { ...entry, label: `${entry.label} · DR ${armor.label}` } : entry;
+      });
+      const draftCard = comparisonCard(model, { title: "Draft", attack, location, maneuver: draft.maneuver,
+        option: draft.attackOption, projection: selected, defender, damage });
+      const cards = [draftCard];
+      if (draft.pinned) {
+        const pin = draft.pinned;
+        const pinnedAttack = attackEntries.find(entry => entry.id === pin.attackId);
+        const pinnedLocation = locations.find(entry => entry.id === pin.locationId);
+        const maneuver = MANEUVERS.find(entry => entry.id === pin.maneuver);
+        const projection = planOption(maneuver, model, pinnedAttack, pinnedLocation, activeManeuver, moved);
+        cards.unshift(comparisonCard(model, { title: "Pinned", attack: pinnedAttack, location: pinnedLocation,
+          maneuver: pin.maneuver, option: pin.attackOption, projection, defender, damage: sheetDamage(pinnedAttack, token.actor) }));
+      }
+      comparison = {
+        cards, pinned: Boolean(draft.pinned), canPin: Boolean(attack && !this.#busy),
+        options: choices(ATTACK_OPTIONS, draft.attackOption),
+        defenseScore: draft.defenseScore ?? "", damageThreshold: draft.damageThreshold
+      };
+    }
     let status = this.#drafts.status(key);
     if (this.#busy) status = this.#busy;
     else if (confirmed && token.actor.system.conditions.maneuver !== activeManeuver) status = "Restore the confirmed maneuver in the Game Aid";
@@ -303,7 +366,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       key, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
       current: maneuverLabel(token.actor.system?.conditions?.maneuver),
       maneuvers: options, selected, pathAlternative, attack, attacks: choices(attackEntries, attack?.id),
-      locations: choices(locations, location?.id), locationMissing: !location,
+      locations: choices(locationOptions, location?.id), locationMissing: !location, comparison,
       target, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing,
       filters: choices(FILTERS.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), draft.filter),
       targets: targets.filter(entry => draft.filter === "all" || entry.filter === draft.filter)
@@ -350,9 +413,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#targetHighlight.show(context.target?.token);
     const part = this.element.querySelector(".gco-planner");
     part.addEventListener("change", event => {
-      if (event.target.name === "maneuver") this.#update({ maneuver: event.target.value });
-      if (event.target.name === "attack") this.#update({ attackId: event.target.value });
-      if (event.target.name === "location") this.#update({ locationId: event.target.value });
+      const { name, value } = event.target;
+      if (name === "maneuver") this.#update({ maneuver: value });
+      if (name === "attack") this.#update({ attackId: value });
+      if (name === "location") this.#update({ locationId: value });
+      if (name === "attackOption" && ATTACK_OPTIONS.some(entry => entry.id === value)) this.#update({ attackOption: value });
+      if (name === "defenseScore") {
+        const score = number(value);
+        this.#update({ defenseScore: Number.isSafeInteger(score) ? score : null });
+      }
+      if (name === "damageThreshold") {
+        const threshold = number(value);
+        this.#update({ damageThreshold: Number.isSafeInteger(threshold) && threshold > 0 ? threshold : 1 });
+      }
     });
     const preview = part.querySelector("canvas");
     if (preview && context.selected?.route) drawApproach(preview, context.grid, context.selected.route);
@@ -398,6 +471,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       ? draft.locationId : (locations.find(entry => entry.id === "Torso") ?? locations[0]).id;
     this.#pickerKey = null;
     this.#update({ targetId: target.id, locationId });
+  }
+
+  static #pinAttack() {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
+    const attack = draftAttack(model);
+    if (!attack) return;
+    const { maneuver, locationId, attackOption } = model.draft;
+    this.#update({ pinned: { attackId: attack.id, maneuver, locationId, attackOption } });
+  }
+
+  static #clearPin() {
+    this.#update({ pinned: null });
   }
 
   static #requestConfirmation() {

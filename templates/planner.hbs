@@ -32,6 +32,11 @@
         <option value="">{{#if attacks}}Choose a sheet attack{{else}}No sheet attacks{{/if}}</option>
         {{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
       </select></label>
+      {{#if comparison}}
+        <label>Attack option <select name="attackOption" {{#unless editing}}disabled{{/unless}}>
+          {{#each comparison.options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+      {{/if}}
       {{#if target}}
         <label>Hit location <select name="location" {{#unless editing}}disabled{{/unless}}>
           {{#if locationMissing}}<option value="" selected disabled>Choose a hit location</option>{{/if}}
@@ -101,17 +106,40 @@
       </div>
     {{/if}}
 
-    {{#if advanced}}
-      <section class="gco-preview" aria-label="Attack roll preview">
-        <h3>{{#if selected.canForecastEndpoint}}Attack roll from queued endpoint{{else}}{{#if selected.route}}Attack roll after approach{{else}}Attack roll at current position{{/if}}{{/if}}</h3>
-        {{#if selected.probability}}
-          <div class="gco-stats">
-            <div><strong>{{selected.skill}}</strong><span>Effective skill</span></div>
-            <div><strong>{{selected.probability}}</strong><span>Attack roll succeeds</span></div>
+    {{#if comparison}}
+      <section class="gco-preview" aria-label="Attack comparison">
+        <div class="gco-compare-heading">
+          <h3>Attack comparison</h3>
+          <div class="gco-compare-buttons">
+            {{#if comparison.pinned}}<button type="button" class="gco-link" data-action="clearPin" {{#unless editing}}disabled{{/unless}}>Clear pin</button>{{/if}}
+            <button type="button" data-action="pinAttack" {{#unless comparison.canPin}}disabled{{/unless}}>{{#if comparison.pinned}}Replace pin{{else}}Pin draft{{/if}}</button>
           </div>
-          <p class="gco-muted">Uses sheet skill, maneuver, hit location, and applicable range penalty. Apply other situational modifiers when rolling.</p>
-        {{else}}<p class="gco-muted">{{selected.reason}}</p>{{/if}}
-        {{#if attack.damage}}<p class="gco-damage">Sheet damage · {{attack.damage}}</p>{{/if}}
+        </div>
+        <div class="gco-compare-inputs">
+          <label>Active defense score <input type="number" step="1" name="defenseScore" value="{{comparison.defenseScore}}" placeholder="None" {{#unless editing}}disabled{{/unless}}></label>
+          <label>Damage through DR <input type="number" min="1" step="1" name="damageThreshold" value="{{comparison.damageThreshold}}" {{#unless editing}}disabled{{/unless}}></label>
+        </div>
+        <div class="gco-attack-cards {{#if comparison.pinned}}gco-attack-pair{{/if}}">
+          {{#each comparison.cards}}
+            <article class="gco-attack-card">
+              <h4>{{title}}</h4>
+              <strong>{{#if weapon}}{{weapon}}{{else}}No sheet attack{{/if}}</strong>
+              <p>{{maneuver}} · {{optionLabel}}</p>
+              {{#if rapid}}<p>Two attacks at −6 each. Odds are per attack.</p>{{/if}}
+              {{#if location}}<p>{{location}} · DR {{armor}}{{#if effectiveDR}} · effective DR {{effectiveDR}}{{/if}}</p>{{/if}}
+              {{#if damage}}<p>Sheet damage · {{damage}}{{#if halfDamage}} · half damage at this range{{/if}}</p>{{/if}}
+              {{#if position}}<p>{{position}}</p>{{/if}}
+              <dl>
+                <div><dt>Effective skill</dt><dd>{{#if attackChance}}{{skill}}{{else}}—{{/if}}</dd></div>
+                <div><dt>Attack roll succeeds</dt><dd>{{#if attackChance}}{{attackChance}}{{else}}—{{/if}}</dd></div>
+                <div><dt>Hit lands{{#if defense}} · {{defense}}{{/if}}</dt><dd>{{#if hitChance}}{{hitChance}}{{else}}—{{/if}}</dd></div>
+                <div><dt>Threshold on a normal hit</dt><dd>{{#if penetration}}{{penetration}}{{else}}—{{/if}}</dd></div>
+              </dl>
+              {{#if reason}}<p class="gco-muted">{{reason}}</p>{{/if}}
+            </article>
+          {{/each}}
+        </div>
+        <p class="gco-muted">A blank defense score means no active defense. Apply combat options and other situational modifiers in the Game Aid when rolling.</p>
       </section>
     {{/if}}
 

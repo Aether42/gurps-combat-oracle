@@ -41,7 +41,8 @@ export function weaponRange(attack) {
     const parts = String(attack.range ?? "").trim().match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*)?(\d+(?:\.\d+)?)$/);
     if (!parts) return null;
     const max = Number(parts[2]);
-    return { min: 0, max, contains: yards => yards <= max + EPSILON };
+    const halfDamage = parts[1] === undefined ? null : Number(parts[1]);
+    return { min: 0, max, halfDamage, contains: yards => yards <= max + EPSILON };
   }
   const bands = String(attack.reach ?? "").trim().toUpperCase().replaceAll("*", "").split(/\s*,\s*/);
   const ranges = [];

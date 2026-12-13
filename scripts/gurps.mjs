@@ -3,6 +3,19 @@ export const MANEUVERS = [
   { id: "move_and_attack", label: "Move and Attack", tradeoff: "Melee −4, max 9 · Ranged Bulk penalty" }
 ];
 
+export const ATTACK_OPTIONS = [
+  { id: "standard", label: "Standard attack", skill: 0, defense: 0 },
+  { id: "rapid", label: "Rapid Strike", skill: -6, defense: 0 },
+  { id: "telegraphic", label: "Telegraphic Attack", skill: 4, defense: 2 }
+];
+
+export function attackOptionReason(attack, maneuver, option) {
+  if (option === "standard") return "";
+  if (attack?.kind !== "melee") return "This option requires a melee attack.";
+  if (option === "rapid" && maneuver === "move_and_attack") return "Rapid Strike requires Attack in this planner.";
+  return "";
+}
+
 export function number(value) {
   if (typeof value !== "number" && typeof value !== "string") return null;
   if (String(value).trim() === "") return null;
@@ -105,7 +118,8 @@ export function defaultTargetFilter(intent) {
 }
 
 export function attackChance(skill) {
-  const limit = Math.min(16, Math.floor(skill));
+  if (skill < 3) return 0;
+  const limit = Math.min(16, Math.max(4, Math.floor(skill)));
   let successes = 0;
   for (let first = 1; first <= 6; first++) {
     for (let second = 1; second <= 6; second++) {
@@ -115,8 +129,11 @@ export function attackChance(skill) {
   return successes / 216;
 }
 
-export function attackRollPreview(attack, location, maneuver, rangeModifier) {
+export function attackRollPreview(attack, location, maneuver, rangeModifier, option = "standard") {
   if (attack?.level == null || location?.penalty == null || rangeModifier == null) return null;
+  if (attackOptionReason(attack, maneuver, option)) return null;
+  const combatOption = ATTACK_OPTIONS.find(entry => entry.id === option);
+  if (!combatOption) return null;
   let maneuverModifier = 0;
   const moving = maneuver === "move_and_attack";
   if (moving && attack.kind === "melee") maneuverModifier = -4;
@@ -125,6 +142,12 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier) {
     maneuverModifier = -Math.max(2, Math.abs(attack.bulk));
   }
   const cap = moving && attack.kind === "melee" ? 9 : Infinity;
-  const skill = Math.min(cap, attack.level + location.penalty + rangeModifier + maneuverModifier);
-  return { skill, chance: attackChance(skill), rangeModifier, maneuverModifier, cap };
+  const base = attack.level + location.penalty + rangeModifier + maneuverModifier;
+  const skill = Math.min(cap, base + combatOption.skill);
+  const criticalSkill = option === "telegraphic" ? Math.min(cap, base) : skill;
+  const criticalLimit = criticalSkill >= 16 ? 6 : criticalSkill >= 15 ? 5 : 4;
+  return {
+    skill, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
+    defenseBonus: combatOption.defense, rangeModifier, maneuverModifier, cap
+  };
 }
