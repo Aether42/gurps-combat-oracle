@@ -75,5 +75,6 @@ export function assessRoute(token, grid, route, { allowance, factor, countSpent,
     return { ...result, cost, remaining, overBudget: true,
       reason: countSpent ? "The path exceeds your remaining Move this turn." : "The path exceeds the draft Move allowance." };
   }
-  return { ...result, cost, remaining, line: steps.map(waypoint => document.getCenterPoint(waypoint)) };
+  return { ...result, cost, remaining, distance: number(measurement.distance),
+    line: steps.map(waypoint => document.getCenterPoint(waypoint)) };
 }

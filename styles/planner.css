@@ -133,4 +133,6 @@
 .gco-queue-row, .gco-queue-edit { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .gco-queue-edit { justify-content: flex-start; }
 .gco-execute { display: grid; gap: 4px; }
+.gco-execute .gco-segments button { padding-inline: 4px; }
+.gco-execute .gco-end-turn:not(:disabled) { border-color: var(--gco-accent); }
 .gco-execute p { font-size: 12px; }

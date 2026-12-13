@@ -130,6 +130,8 @@
       <div class="gco-segments">
         <button type="button" data-action="move" {{#unless canMove}}disabled{{/unless}}>Play move</button>
         <button type="button" data-action="roll" {{#unless canRoll}}disabled{{/unless}}>Roll attack</button>
+        <button type="button" data-action="damage" {{#unless canDamage}}disabled{{/unless}}>Roll damage</button>
+        <button type="button" class="gco-end-turn" data-action="endTurn" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
       </div>
       <p class="gco-muted">{{executionHint}}</p>
     </section>

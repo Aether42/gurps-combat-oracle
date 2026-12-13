@@ -17,7 +17,7 @@ function tokenFixture({ canPass = true, cost = 1 } = {}) {
   return {
     document,
     constrainMovementPath: path => [path, !canPass],
-    measureMovementPath: () => ({ cost })
+    measureMovementPath: () => ({ distance: 1, cost })
   };
 }
 
@@ -39,8 +39,8 @@ test("queued draft waypoints are restored and invalid saved paths are discarded"
   }
 });
 
-test("a route is checked with the current native path, cost, and vision mode", () => {
-  const token = tokenFixture();
+test("a route is checked with the native path, distance, cost, and vision mode", () => {
+  const token = tokenFixture({ cost: 2 });
   const checks = [];
   token.createTerrainMovementPath = (path, options) => {
     checks.push(["terrain", options.preview]);
@@ -50,10 +50,11 @@ test("a route is checked with the current native path, cost, and vision mode", (
     checks.push(["wall", options.preview]);
     return [path, !options.preview];
   };
-  const preview = assessRoute(token, grid, route, { ...settings, preview: true });
+  const preview = assessRoute(token, grid, route, { ...settings, allowance: 2, preview: true });
   assert.equal(preview.reason, "");
   assert.deepEqual(preview.endpoint, { x: 350, y: 350 });
   assert.deepEqual(preview.waypoints, [{ x: 300, y: 300, snapped: true, explicit: true }]);
+  assert.deepEqual([preview.distance, preview.cost], [1, 2]);
   assert.match(assessRoute(token, grid, route, settings).reason, /path is blocked/);
   assert.deepEqual(checks, [["terrain", true], ["wall", true], ["terrain", false], ["wall", false]]);
 });

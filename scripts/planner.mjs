@@ -3,10 +3,14 @@ import { approach, center, distance, drawApproach, formatDistance, samePlane, sc
 import { Drafts, FILTERS, MODULE_ID, actingCombatant, canUsePlan } from "./state.mjs";
 import { assessRoute, position, samePosition, waypointAt } from "./movement.mjs";
 import { MapRoute } from "./map-route.mjs";
+import { TargetHighlight } from "./target-highlight.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const PLANNER_ICON = "fa-solid fa-swords";
+const PLAN_WHISPER = "planWhisper";
+const PLAN_RECIPIENT = "planWhisperRecipient";
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+const yards = new Intl.NumberFormat("en", { style: "unit", unit: "yard", unitDisplay: "long", maximumFractionDigits: 1 });
 let currentMove;
 let sceneYardFactor;
 let tokenForActor;
@@ -34,6 +38,47 @@ function maneuverExists(id) {
 function draftAttack(model, attacks = getAttacks(model.token.actor)) {
   return attacks.find(entry => entry.id === model.draft.attackId)
     ?? (model.draft.attackId === null && attacks.length === 1 ? attacks[0] : null);
+}
+
+async function whisperPlan(model) {
+  try {
+    const mode = game.settings.get(MODULE_ID, PLAN_WHISPER);
+    if (mode === "off") return;
+
+    const { ChatMessage } = foundry.documents;
+    const { token, draft, target, grid, factor } = model;
+    const recipient = mode === "named" ? game.settings.get(MODULE_ID, PLAN_RECIPIENT).trim().toLowerCase() : "";
+    const users = mode === "named"
+      ? game.users.filter(user => recipient && user.name.toLowerCase() === recipient)
+      : ChatMessage.getWhisperRecipients("gm");
+    if (!users.length) {
+      ui.notifications?.warn("Plan confirmed. No matching whisper recipients were found.");
+      return;
+    }
+
+    const lines = [];
+    if (draft.route) {
+      const allowance = getMoveAllowance(token.actor, draft.maneuver, currentMove);
+      const route = assessRoute(token, grid, draft.route, { allowance, factor, countSpent: true, preview: true });
+      if (route.reason) lines.push(`Queued move needs revision. ${route.reason}`);
+      else if (route.distance == null) lines.push("Move along the queued path");
+      else lines.push(`Move ${yards.format(route.distance * factor)}`);
+    }
+    if (target) {
+      const attack = draftAttack(model);
+      lines.push(attack ? `Attack ${target.name} with ${attack.label}` : `Attack ${target.name}`);
+    }
+    const content = lines.map(line => `<p>${foundry.utils.escapeHTML(line)}</p>`).join("");
+    const message = await ChatMessage.create({
+      speaker: ChatMessage.getSpeaker({ token: token.document }),
+      whisper: users.map(user => user.id),
+      content
+    });
+    if (!message) throw new Error("The chat message was canceled.");
+  } catch (error) {
+    console.error("GURPS Combat Oracle | Plan whisper failed", error);
+    ui.notifications?.warn("Plan confirmed. Foundry could not send the plan whisper.");
+  }
 }
 
 function forecast(model, attack, location, maneuver, measured) {
@@ -95,7 +140,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       undo: TurnPlanner.#undoWaypoint,
       clear: TurnPlanner.#clearRoute,
       move: TurnPlanner.#playMove,
-      roll: TurnPlanner.#rollAttack
+      roll: TurnPlanner.#rollWeapon,
+      damage: TurnPlanner.#rollWeapon,
+      endTurn: TurnPlanner.#endTurn
     }
   };
 
@@ -118,6 +165,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #dragPreview = null;
   #queuedOnMap = null;
   #map = new MapRoute();
+  #targetHighlight = new TargetHighlight();
 
   refresh(token, controlled) {
     if (controlled) this.#lastControlledId = token.id;
@@ -127,6 +175,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#refreshPending = false;
       if (this.rendered) void this.render();
     });
+  }
+
+  refreshTargetHighlight(token, flags) {
+    this.#targetHighlight.refresh(token, flags);
   }
 
   #selection() {
@@ -167,9 +219,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return applied && applied.turn === model.turn && this.#onTurn(model) ? applied.maneuver : null;
   }
 
+  #canAct(model) {
+    return model.key && !this.#busy && this.#onTurn(model)
+      && game.combat?.id === model.combat.id && (!game.paused || game.user.isGM);
+  }
+
+  #canEndTurn(model) {
+    const { combat } = model;
+    return this.#canAct(model) && combat.active && typeof combat.nextTurn === "function"
+      && combat.canUserModify(game.user, "update", { round: combat.round, turn: combat.turn });
+  }
+
   #canExecute(model) {
-    if (!model.key || this.#busy || !this.#onTurn(model)
-      || game.combat?.id !== model.combat.id || (game.paused && !game.user.isGM)) return false;
+    if (!this.#canAct(model)) return false;
     const applied = this.#applied.get(model.key);
     return applied?.turn === model.turn && applied.maneuver === model.draft.maneuver
       && model.token.actor.system.conditions.maneuver === applied.maneuver;
@@ -187,6 +249,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#stopPlot();
     this.#queuedOnMap = null;
     this.#map.clear();
+    this.#targetHighlight.clear();
   }
 
   #update(patch) {
@@ -250,6 +313,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       plotting: this.#plotKey === key, waypoints: draft.route?.points.length, hasRoute: Boolean(draft.route),
       canMove: Boolean(canExecute && selected.queued && !selected.queued.reason),
       canRoll: Boolean(canExecute && !rollReason),
+      canDamage: Boolean(canExecute && !this.#damageReason(model, attack)),
+      canEndTurn: this.#canEndTurn(model),
       executionHint: confirmed ? (rollReason || "Roll attack selects the draft target from the token’s current position.")
         : "Confirm the maneuver on your turn to move or roll."
     };
@@ -282,6 +347,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (this.#plotKey !== this.#renderedKey) this.#stopPlot();
     this.#queuedOnMap = context.selected?.queued ?? null;
     this.#drawQueue();
+    this.#targetHighlight.show(context.target?.token);
     const part = this.element.querySelector(".gco-planner");
     part.addEventListener("change", event => {
       if (event.target.name === "maneuver") this.#update({ maneuver: event.target.value });
@@ -360,6 +426,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         throw new Error("Game Aid did not report the selected maneuver as active.");
       }
       this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver });
+      await whisperPlan(model);
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver confirmation failed", error);
       ui.notifications?.error("The Game Aid could not confirm the maneuver. Check the Combat Tracker and try again.");
@@ -494,7 +561,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #rollReason(model, attack, actual) {
     if (!actual.roll) return actual.reason;
-    if (typeof globalThis.GURPS?.performAction !== "function") return "The Game Aid attack workflow is unavailable.";
+    return this.#weaponWorkflowReason(model, attack);
+  }
+
+  #damageReason(model, attack) {
+    if (!model.target) return "Choose a target to roll damage.";
+    if (!attack || typeof attack.damage !== "string" || !attack.damage.trim()) return "Choose a sheet attack with damage.";
+    return this.#weaponWorkflowReason(model, attack);
+  }
+
+  #weaponWorkflowReason(model, attack) {
+    if (typeof globalThis.GURPS?.performAction !== "function") return "The Game Aid weapon workflow is unavailable.";
     if (tokenForActor && tokenForActor(model.token.actor)?.id !== model.token.id) return "The Game Aid resolves this linked actor to another token.";
     const actor = model.token.actor;
     const entry = foundry.utils.getProperty(actor, `system.${attack.id}`);
@@ -504,33 +581,57 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return "";
   }
 
-  static async #rollAttack(event) {
+  static async #rollWeapon(event, button) {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
     const { token, target, draft } = model;
     const attack = draftAttack(model);
+    const damage = button.dataset.action === "damage";
     const location = getHitLocations(target?.token.actor).find(entry => entry.id === draft.locationId);
-    const actual = forecast(model, attack, location, draft.maneuver, target?.distance);
-    const reason = this.#rollReason(model, attack, actual);
+    const reason = damage ? this.#damageReason(model, attack)
+      : this.#rollReason(model, attack, forecast(model, attack, location, draft.maneuver, target?.distance));
     if (reason) {
       ui.notifications?.warn(reason);
       return;
     }
     this.#stopPlot();
-    this.#busy = "Opening Game Aid attack…";
+    this.#busy = damage ? "Opening Game Aid damage…" : "Opening Game Aid attack…";
     void this.render();
     try {
       target.token.setTarget(true, { releaseOthers: true });
-      const penalty = location.penalty;
       const blindroll = event.ctrlKey || event.metaKey || (event.shiftKey && game.settings.get("gurps", "shift-click-blind"));
-      await GURPS.performAction({
-        type: "attack", name: attack.label, orig: attack.label, isMelee: attack.kind === "melee",
-        isRanged: attack.kind === "ranged", itemPath: `@system.${attack.id}`, blindroll,
-        mod: penalty ? String(penalty) : undefined, desc: "Planned hit location"
-      }, token.actor, event);
+      const action = {
+        type: damage ? "attackdamage" : "attack", name: attack.label, orig: attack.label,
+        isMelee: attack.kind === "melee", isRanged: attack.kind === "ranged", blindroll
+      };
+      if (!damage) {
+        action.itemPath = `@system.${attack.id}`;
+        action.mod = location.penalty ? String(location.penalty) : undefined;
+        action.desc = "Planned hit location";
+      }
+      await GURPS.performAction(action, token.actor, event, damage ? [target.name] : []);
     } catch (error) {
-      console.error("GURPS Combat Oracle | Attack failed", error);
-      ui.notifications?.error("The Game Aid could not open the attack roll.");
+      console.error("GURPS Combat Oracle | Weapon roll failed", error);
+      ui.notifications?.error(damage ? "The Game Aid could not open the damage roll."
+        : "The Game Aid could not open the attack roll.");
+    } finally {
+      this.#busy = null;
+      if (this.rendered) void this.render();
+    }
+  }
+
+  static async #endTurn() {
+    const model = this.#selection();
+    if (model.key !== this.#renderedKey || !this.#canEndTurn(model)) return;
+    this.#confirmation = null;
+    this.#stopPlot();
+    this.#busy = "Ending turn…";
+    void this.render();
+    try {
+      await model.combat.nextTurn();
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Could not end turn", error);
+      ui.notifications?.error("Foundry could not end this turn. Check the Combat Tracker.");
     } finally {
       this.#busy = null;
       if (this.rendered) void this.render();
@@ -546,6 +647,17 @@ function openPlanner() {
 
 Hooks.once("init", () => {
   if (game.system.id !== "gurps") return;
+  game.settings.register(MODULE_ID, PLAN_WHISPER, {
+    name: "Confirmed plan whisper",
+    hint: "Choose who receives the action summary when you confirm a plan.",
+    scope: "user", config: true, type: String, default: "gm",
+    choices: { gm: "Whisper to GMs", named: "Whisper to a named user", off: "Off" }
+  });
+  game.settings.register(MODULE_ID, PLAN_RECIPIENT, {
+    name: "Plan whisper recipient",
+    hint: "Enter the Foundry username to use when the confirmed plan whisper is set to a named user.",
+    scope: "user", config: true, type: String, default: ""
+  });
   game.keybindings.register(MODULE_ID, "togglePlanner", {
     name: "Toggle Turn Planner",
     hint: "Open or close the GURPS Combat Oracle Turn Planner.",
@@ -566,6 +678,7 @@ Hooks.once("init", () => {
     };
   });
   Hooks.on("controlToken", (token, controlled) => planner?.refresh(token, controlled));
+  Hooks.on("refreshToken", (token, flags) => planner?.refreshTargetHighlight(token, flags));
   Hooks.on("canvasTearDown", () => planner?.clearCanvas());
   for (const hook of ["canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",
