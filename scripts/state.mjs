@@ -10,7 +10,7 @@ export function newDraft() {
   return {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
-    pinned: null, defenseType: "none", defenseScore: null, spellId: ""
+    pinned: null, defenseType: "none", defenseScore: null, spellId: "", feintSkill: "", posture: ""
   };
 }
 
@@ -31,9 +31,9 @@ export function actingCombatant(entries, lastControlledId) {
     ?? (entries.length === 1 ? entries[0] : null);
 }
 
-export function canUsePlan(combat, combatant, token, draftComplete, maneuverAvailable) {
+export function canUsePlan(combat, combatant, token, maneuverAvailable) {
   return Boolean(combat?.active && combat.started && combat.combatant?.id === combatant?.id
-    && token?.isOwner && token.actor?.isOwner && draftComplete && maneuverAvailable
+    && token?.isOwner && token.actor?.isOwner && maneuverAvailable
     && typeof token.setManeuver === "function");
 }
 
@@ -50,7 +50,7 @@ export class Drafts {
         data = null;
       }
       const draft = newDraft();
-      for (const field of ["attackId", "targetId", "locationId", "spellId"]) {
+      for (const field of ["attackId", "targetId", "locationId", "spellId", "feintSkill", "posture"]) {
         if (typeof data?.[field] === "string") draft[field] = data[field];
       }
       if (maneuverId(data?.maneuver)) draft.maneuver = data.maneuver;

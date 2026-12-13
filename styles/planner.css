@@ -118,9 +118,9 @@
 .gco-attack-options { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 6px 8px 8px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-attack-options legend { padding-inline: 4px; font-weight: 650; }
 .gco-option-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 7px; }
-.gco-option-choices label { display: flex; align-items: baseline; gap: 4px; }
+.gco-option-choice { display: flex; align-items: baseline; gap: 4px; }
 .gco-option-choices input { flex-shrink: 0; margin: 0; }
-.gco-option-choices label:has(:disabled) { opacity: .55; }
+.gco-option-choice:has(:disabled) label { opacity: .55; }
 .gco-target-box, .gco-spell-box, .gco-compare-box { border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-planner :is(.gco-target-toggle, .gco-spell-toggle, .gco-compare-toggle) { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; border: none; }
 :is(.gco-spell-toggle, .gco-compare-toggle) span { flex: 1; overflow-wrap: anywhere; }
@@ -136,7 +136,17 @@
 .gco-rule-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .gco-reference-list { list-style: none; padding: 0; }
 .gco-reference-list button { text-align: start; }
-.gco-planner a.gco-rule-term { color: var(--gco-accent); text-decoration: underline; text-underline-offset: 2px; }
+.gco-planner button.gco-rule-term {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--gco-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .gco-target-toggle strong { flex: 1; overflow-wrap: anywhere; }
 .gco-target-caption, .gco-distance { color: var(--gco-muted); white-space: nowrap; }
 .gco-missing { color: var(--gco-accent); }
@@ -176,6 +186,8 @@
 .gco-queue-row, .gco-queue-edit { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .gco-queue-edit { justify-content: flex-start; }
 .gco-execute { display: grid; gap: 4px; }
-.gco-execute .gco-segments button { padding-inline: 4px; }
+.gco-action-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.gco-action-row button { padding-inline: 6px; }
+.gco-execute button.gco-end-turn { margin-inline-start: auto; }
 .gco-execute .gco-end-turn:not(:disabled) { border-color: var(--gco-accent); }
 .gco-execute p { font-size: 12px; }

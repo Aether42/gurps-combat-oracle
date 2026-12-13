@@ -1,5 +1,5 @@
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionsReason, attackRollPreview,
-  getAttacks, getHitLocations, getManeuvers, getMoveAllowance, getSpells, isAttackManeuver, maneuverLabel, number,
+  getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
 import { DEFENSE_OPTIONS, damagePreview, hitChance, locationDR, sheetDamage, sheetDefenses } from "./attack-comparison.mjs";
 import { approach, center, distance, drawApproach, formatDistance, samePlane, sceneTargetRows, weaponRange } from "./scene.mjs";
@@ -9,6 +9,7 @@ import { MapRoute } from "./map-route.mjs";
 import { TargetHighlight } from "./target-highlight.mjs";
 import { GRL_ENABLED, GRL_ID, grlEnabled, lookupRuleTerms, openRulePDF, pdfReference, searchGRL } from "./rules-lookup.mjs";
 import { canSetReadiness, isReady, renderTrackerReadiness, setReadiness } from "./readiness.mjs";
+import { maneuverActions, usesTargetPicker } from "./maneuver-actions.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const PLANNER_ICON = "fa-solid fa-swords";
@@ -35,6 +36,17 @@ function choices(options, selected) {
 function dispositionFilters() {
   const { HOSTILE, NEUTRAL, FRIENDLY } = CONST.TOKEN_DISPOSITIONS;
   return new Map([[HOSTILE, "hostile"], [NEUTRAL, "neutral"], [FRIENDLY, "friendly"]]);
+}
+
+function viewEncounter(combat) {
+  if (game.combat?.id === combat.id || !ui.combat) return;
+  // The Game Aid reads game.combat for the round when applying maneuvers and rolling.
+  ui.combat.viewed = combat;
+  if (ui.combat.rendered) void ui.combat.render({ combat });
+}
+
+function rollIsBlind(event) {
+  return event.ctrlKey || event.metaKey || (event.shiftKey && game.settings.get("gurps", "shift-click-blind"));
 }
 
 function draftAttack(model, attacks = getAttacks(model.token.actor)) {
@@ -72,6 +84,8 @@ async function whisperPlan(model) {
     } else if (target && isAttackManeuver(draft.maneuver)) {
       const attack = draftAttack(model);
       lines.push(attack ? `Attack ${target.name} with ${attack.label}` : `Attack ${target.name}`);
+    } else if (target && usesTargetPicker(draft.maneuver)) {
+      lines.push(`${maneuverLabel(draft.maneuver)} · ${target.name}`);
     }
     if (!lines.length) lines.push(maneuverLabel(draft.maneuver));
     const content = lines.map(line => `<p>${foundry.utils.escapeHTML(line)}</p>`).join("");
@@ -120,7 +134,7 @@ function planOption(maneuver, model, attack, location, activeManeuver, moved) {
     : (route?.remaining ?? target?.distance);
   const { roll, reason } = forecast(model, attack, location, maneuver.id, measured);
   return {
-    ...maneuver, route, queued, canForecastEndpoint, countSpent, measured, reason,
+    ...maneuver, allowance, route, queued, canForecastEndpoint, countSpent, measured, reason,
     probability: roll ? percent.format(roll.chance) : null,
     movement: allowance === null ? "Move unavailable" : allowance === 0 ? "No movement"
       : `${maneuver.move === "step" || maneuver.move === "two-steps" ? "Step" : "Move"} up to ${formatDistance(allowance)}`,
@@ -205,6 +219,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       move: TurnPlanner.#playMove,
       roll: TurnPlanner.#rollWeapon,
       damage: TurnPlanner.#rollWeapon,
+      maneuverAction: TurnPlanner.#runManeuverAction,
       endTurn: TurnPlanner.#endTurn
     }
   };
@@ -273,10 +288,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #available(model) {
-    return this.#canAct(model) && this.#applied.get(model.key)?.turn !== model.turn
-      && canUsePlan(model.combat, model.combatant, model.token,
-        !isAttackManeuver(model.draft.maneuver) || model.target || model.draft.route,
-        getManeuvers().some(entry => entry.id === model.draft.maneuver));
+    return model.key && !this.#busy && !this.#ended(model) && this.#applied.get(model.key)?.turn !== model.turn
+      && canUsePlan(model.combat, model.combatant, model.token, getManeuvers().some(entry => entry.id === model.draft.maneuver));
   }
 
   #onTurn(model) {
@@ -293,13 +306,16 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #canAct(model) {
-    return model.key && !this.#busy && this.#onTurn(model) && !this.#ended(model)
-      && game.combat?.id === model.combat.id && (!game.paused || game.user.isGM);
+    return model.key && model.combat.active && !this.#busy && this.#onTurn(model) && !this.#ended(model)
+      && (!game.paused || game.user.isGM);
   }
 
   #canEndTurn(model) {
-    const { combat } = model;
-    return this.#canAct(model) && combat.active;
+    return this.#canAct(model) && model.combat.active && !this.#readinessPending.has(model.key);
+  }
+
+  #canRollDefense(model) {
+    return model.key && model.combat.active && model.combat.started && !this.#busy && (!game.paused || game.user.isGM);
   }
 
   #canExecute(model) {
@@ -341,6 +357,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       return { emptyMessage: model.emptyMessage };
     }
     const { combat, combatant, token, key, draft, turn, target, targets, grid } = model;
+    const currentManeuver = token.actor.system?.conditions?.maneuver;
     const grlActive = grlEnabled();
     const ruleTerms = new Map();
     const term = (label, kind, ...aliases) => {
@@ -355,6 +372,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const maneuver = maneuvers.find(entry => entry.id === draft.maneuver)
       ?? { id: draft.maneuver, label: maneuverLabel(draft.maneuver), unavailable: true };
     const attackPlan = isAttackManeuver(maneuver.id);
+    const targetPlan = usesTargetPicker(maneuver.id);
     const attackEntries = getAttacks(token.actor);
     const attack = draftAttack(model, attackEntries);
     const locations = getHitLocations(target?.token.actor);
@@ -379,6 +397,23 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const rollReason = this.#rollReason(model, attack, actual);
     const spells = maneuver.id === CONCENTRATE ? getSpells(token.actor) : [];
     const spell = spells.find(entry => entry.id === draft.spellId);
+    const feintSkills = ["feint", "aoa_feint"].includes(maneuver.id) ? getFeintSkills(token.actor) : null;
+    const postures = maneuver.id === "change_posture" ? getPostures() : null;
+    const special = {
+      spell, feint: feintSkills?.find(entry => entry.id === draft.feintSkill),
+      posture: postures?.find(entry => entry.id === draft.posture)
+    };
+    const draftActions = maneuverActions(maneuver.id);
+    const liveDefenses = maneuverActions(currentManeuver).filter(action => action.formula);
+    const reactions = !onTurn || this.#ended(model)
+      ? liveDefenses.filter(action => !draftActions.some(entry => entry.id === action.id)) : [];
+    const buttons = [...draftActions, ...reactions].map(action => {
+      const reason = action.id === "roll" ? rollReason : action.id === "damage" ? this.#damageReason(model, attack)
+        : this.#maneuverActionReason(model, action, special);
+      const permitted = action.formula ? this.#canRollDefense(model) && liveDefenses.some(entry => entry.id === action.id) : canExecute;
+      return { ...action, dataAction: ["roll", "damage"].includes(action.id) ? action.id : "maneuverAction",
+        disabled: !permitted || Boolean(reason), reason };
+    });
     const spellPlan = maneuver.id === CONCENTRATE
       ? { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id) } : null;
     if (spell && this.#spellsOpen) {
@@ -448,7 +483,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         });
       }
     }
-    const current = term(maneuverLabel(token.actor.system?.conditions?.maneuver), "maneuver");
+    const current = term(maneuverLabel(currentManeuver), "maneuver");
     const draftRule = term(selected.label, "maneuver");
     const attackRule = attackPlan && attack && term(attack.label, "term", attack.originalName, attack.name);
     const locationRule = attackPlan && target && location && term(location.id, "term");
@@ -465,11 +500,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     else if (maneuver.unavailable) status = "Choose a maneuver available in this world";
     else if (confirmed && token.actor.system.conditions.maneuver !== activeManeuver) status = "Restore the confirmed maneuver in the Game Aid";
     else if (moved) status = movement.message;
-    else if (confirmed) status = "Maneuver confirmed for this turn";
+    else if (confirmed) status = game.paused && !game.user.isGM ? "Maneuver confirmed · Game paused" : "Maneuver confirmed for this turn";
     else if (!combat.started) status = "Waiting for combat to start";
     else if (!onTurn) status = "Waiting for your turn";
-    else if (attackPlan && !target && !draft.route) status = "Select a target or plot a path to use the plan";
-    else if (game.combat?.id !== combat.id) status = "Switch the tracker to the active encounter";
     else if (typeof token.setManeuver !== "function") status = "Game Aid maneuver unavailable";
 
     return {
@@ -479,21 +512,21 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       canSetReadiness: canSetReadiness(combatant) && !this.#readinessPending.has(key),
       maneuvers: options, basicOptions, selected, pathAlternative, attack, attacks: choices(attackEntries, attack?.id),
       locations: choices(locationOptions, location?.id), locationMissing: !location, comparison, spellPlan,
-      target: attackPlan ? target : null, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing,
+      target: targetPlan ? target : null, targetPlan, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing,
+      feintSkills: feintSkills && choices(feintSkills, draft.feintSkill), postures: postures && choices(postures, draft.posture),
       filters: choices(FILTERS.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), draft.filter),
       targets: targets.filter(entry => draft.filter === "all" || entry.filter === draft.filter)
         .map(entry => ({ ...entry, selected: entry.id === target?.id })),
       grid, gridName: grid.isHexagonal ? "Hex" : grid.isGridless ? "Gridless" : "Square",
-      canUse, status, confirming: this.#confirmation === turn,
+      canUse, status, confirmed, confirming: this.#confirmation === turn,
       plotting: this.#plotKey === key, waypoints: draft.route?.points.length, hasRoute: Boolean(draft.route),
       canMove: Boolean(canExecute && selected.queued && !selected.queued.reason),
-      canRoll: Boolean(canExecute && !rollReason),
-      canDamage: Boolean(canExecute && !this.#damageReason(model, attack)),
+      showMove: maneuver.move !== "none", buttons,
       canEndTurn: this.#canEndTurn(model),
-      executionHint: this.#ended(model) ? "The Combat Tracker still controls initiative."
-        : confirmed ? (attackPlan ? rollReason || "Roll attack selects the draft target from the token’s current position."
-          : "Resolve this maneuver’s actions in the Game Aid.")
-        : "Confirm the maneuver on your turn to move or roll."
+      executionHint: this.#ended(model) ? "Advance initiative from the Combat Tracker."
+        : !confirmed ? "Confirm the maneuver on your turn to use its actions."
+          : game.paused && !game.user.isGM ? "Resume the game to use maneuver actions."
+            : buttons.find(button => button.reason)?.reason ?? ""
     };
   }
 
@@ -547,6 +580,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           this.#update({ spellId: value }, { keepConfirmation: true });
         }
       }
+      if (name === "feintSkill") {
+        const { token } = this.#selection();
+        if (token && (!value || getFeintSkills(token.actor).some(entry => entry.id === value))) {
+          this.#update({ feintSkill: value }, { keepConfirmation: true });
+        }
+      }
+      if (name === "posture" && (!value || getPostures().some(entry => entry.id === value))) {
+        this.#update({ posture: value }, { keepConfirmation: true });
+      }
       if (["attackOption", "rapidCount", "rapidMastery"].includes(name)) this.#editAttackChoices(event.target);
       if (name === "defenseType" && DEFENSE_OPTIONS.some(entry => entry.id === value)) {
         this.#update({ defenseType: value }, { keepConfirmation: true });
@@ -594,14 +636,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#update({ attackChoices: readAttackChoices(choices) });
   }
 
-  static async #toggleReadiness(_event, button) {
-    const { key, combatant } = this.#selection();
-    if (!key || key !== this.#renderedKey || this.#readinessPending.has(key) || !canSetReadiness(combatant)) return;
-    const ready = button.getAttribute("aria-pressed") !== "true";
-    if (isReady(combatant) === ready) return;
+  static #toggleReadiness(_event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey) return;
+    return this.#changeReadiness(model, button.getAttribute("aria-pressed") !== "true");
+  }
+
+  async #changeReadiness({ key, combatant }, ready) {
+    if (this.#readinessPending.has(key) || !canSetReadiness(combatant) || isReady(combatant) === ready) return;
 
     this.#readinessPending.add(key);
-    button.disabled = true;
+    this.refresh();
     try {
       if (!await setReadiness(combatant, ready)) throw new Error("Readiness update was canceled");
     } catch (error) {
@@ -718,6 +763,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#busy = "Applying maneuver…";
     void this.render();
     try {
+      viewEncounter(model.combat);
       if (model.token.actor.system.conditions.maneuver !== model.draft.maneuver) {
         await model.token.setManeuver(model.draft.maneuver);
       }
@@ -822,6 +868,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #playMove() {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canExecute(model) || !model.draft.route) return;
+    viewEncounter(model.combat);
     const { key, turn, token, draft, grid, factor } = model;
     const document = token.document;
     const before = position(document);
@@ -872,14 +919,98 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #weaponWorkflowReason(model, attack) {
-    if (typeof globalThis.GURPS?.performAction !== "function") return "The Game Aid weapon workflow is unavailable.";
-    if (tokenForActor && tokenForActor(model.token.actor)?.id !== model.token.id) return "The Game Aid resolves this linked actor to another token.";
+    const reason = this.#rollWorkflowReason(model);
+    if (reason) return reason;
     const actor = model.token.actor;
     const entry = foundry.utils.getProperty(actor, `system.${attack.id}`);
     if (GURPS.findAttack?.(actor.system, attack.label, attack.kind === "melee", attack.kind === "ranged") !== entry) {
       return "Use the Game Aid sheet to roll this attack. Its name or mode is ambiguous.";
     }
     return "";
+  }
+
+  #rollWorkflowReason({ token }) {
+    if (typeof globalThis.GURPS?.performAction !== "function") return "The Game Aid roll workflow is unavailable.";
+    if (tokenForActor && tokenForActor(token.actor)?.id !== token.id) return "The Game Aid resolves this linked actor to another token.";
+    return "";
+  }
+
+  #maneuverActionReason(model, action, special) {
+    const { token, target } = model;
+    const { actor } = token;
+    if (action.id === "target") return target ? "" : "Choose a target for this maneuver.";
+    if (action.id === "sheet") return actor.sheet ? "" : "The Game Aid sheet is unavailable.";
+    if (action.id === "posture") {
+      if (!special.posture) return "Choose a posture.";
+      if (actor.system.conditions?.posture === special.posture.id) return "This posture is already active.";
+      return typeof actor.replacePosture === "function" ? "" : "The Game Aid posture workflow is unavailable.";
+    }
+    const rollReason = this.#rollWorkflowReason(model);
+    if (rollReason) return rollReason;
+    if (action.formula) {
+      const roll = GURPS.parselink?.(action.formula)?.action;
+      return roll?.path && parseInt(foundry.utils.getProperty(actor.system, roll.path), 10) > 0
+        ? "" : `No prepared ${action.formula} score is available.`;
+    }
+    const spell = action.id === "spell";
+    const selected = spell ? special.spell : special.feint;
+    if (!selected) return spell ? "Choose a sheet spell." : "Choose the combat skill for your Feint.";
+    if (!spell && !target) return "Choose the opponent for your Feint.";
+    const sheetEntry = foundry.utils.getProperty(actor.system, selected.path);
+    if (!sheetEntry || GURPS.findSkillSpell?.(actor.system, selected.label, !spell, spell) !== sheetEntry) {
+      return "Use the Game Aid sheet to roll this entry. Its name is ambiguous or its level is unavailable.";
+    }
+    return "";
+  }
+
+  static async #runManeuverAction(event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey) return;
+    const { token, target, draft, combat } = model;
+    const liveDefense = maneuverActions(token.actor.system?.conditions?.maneuver)
+      .find(entry => entry.formula && entry.id === button.dataset.id);
+    const action = liveDefense ? (this.#canRollDefense(model) ? liveDefense : null)
+      : (this.#canExecute(model) ? maneuverActions(draft.maneuver).find(entry => entry.id === button.dataset.id && !entry.formula) : null);
+    if (!action || ["roll", "damage"].includes(action.id)) return;
+    const { actor } = token;
+    const special = {
+      spell: action.id === "spell" && getSpells(actor).find(entry => entry.id === draft.spellId),
+      feint: action.id === "feint" && getFeintSkills(actor).find(entry => entry.id === draft.feintSkill),
+      posture: action.id === "posture" && getPostures().find(entry => entry.id === draft.posture)
+    };
+    const reason = this.#maneuverActionReason(model, action, special);
+    if (reason) {
+      ui.notifications?.warn(reason);
+      return;
+    }
+    this.#stopPlot();
+    this.#busy = "Running maneuver action…";
+    this.refresh();
+    try {
+      viewEncounter(combat);
+      if (action.id === "target" || action.id === "feint") target.token.setTarget(true, { releaseOthers: true });
+      if (action.id === "target") return;
+      if (action.id === "sheet") {
+        await actor.sheet.render(true);
+        return;
+      }
+      if (action.id === "posture") {
+        await actor.replacePosture(special.posture.id);
+        return;
+      }
+      const spell = action.id === "spell";
+      const roll = action.formula ? GURPS.parselink(action.formula).action : {
+        type: "skill-spell", name: (spell ? special.spell : special.feint).label,
+        isSpellOnly: spell, isSkillOnly: !spell, desc: spell ? undefined : "Feint"
+      };
+      await GURPS.performAction({ ...roll, blindroll: rollIsBlind(event) }, actor, event);
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Maneuver action failed", error);
+      ui.notifications?.error("The Game Aid could not complete this maneuver action.");
+    } finally {
+      this.#busy = null;
+      this.refresh();
+    }
   }
 
   static async #rollWeapon(event, button) {
@@ -899,11 +1030,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#busy = damage ? "Opening Game Aid damage…" : "Opening Game Aid attack…";
     void this.render();
     try {
+      viewEncounter(model.combat);
       target.token.setTarget(true, { releaseOthers: true });
-      const blindroll = event.ctrlKey || event.metaKey || (event.shiftKey && game.settings.get("gurps", "shift-click-blind"));
       const action = {
         type: damage ? "attackdamage" : "attack", name: attack.label, orig: attack.label,
-        isMelee: attack.kind === "melee", isRanged: attack.kind === "ranged", blindroll
+        isMelee: attack.kind === "melee", isRanged: attack.kind === "ranged", blindroll: rollIsBlind(event)
       };
       if (!damage) {
         action.itemPath = `@system.${attack.id}`;
@@ -927,7 +1058,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#confirmation = null;
     this.#stopPlot();
     this.#endedTurns.set(model.key, model.turn);
-    void this.render();
+    this.refresh();
+    return this.#changeReadiness(model, false);
   }
 }
 

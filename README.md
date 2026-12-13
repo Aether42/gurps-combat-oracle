@@ -14,18 +14,26 @@ For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases]
 ## Queued movement
 
 1. With your combatant open in the planner, click **Plot path**. Click the map to add a waypoint, or grab the token and drag its translucent preview to a destination. Release on the map to add that waypoint to the draft. The real token stays in place. Use **Undo waypoint** or **Clear path** to revise the route. Click **Done plotting** or press Escape to leave plotting mode. The path stays in your browser draft and appears as an overlay on your map.
-2. On your turn, choose **Use plan → Confirm maneuver**. **Play move** checks the path against current walls, terrain cost, and remaining Move before sending it to Foundry’s native movement workflow. If the token moved since you plotted, clear the path and plot again from its current position.
+2. On your turn, choose **Use plan → Confirm maneuver**. A target or route can be added after confirming. **Play move** checks the path against current walls, terrain cost, and remaining Move before sending it to Foundry’s native movement workflow. If the token moved since you plotted, clear the path and plot again from its current position.
 3. Check the attack forecast after the move. It uses the actual position if Foundry stops the token before the planned endpoint. **Roll attack** is a separate action. It selects the draft target in Foundry and opens the Game Aid attack workflow from the current position. It sends the selected hit-location penalty and uses the Game Aid’s roll settings and Modifier Bucket for other modifiers.
 
 Paths stay on the token’s current level and elevation. You can plot and play a path with no draft target. A target and an in-range sheet attack are required for **Roll attack**.
 
-After a hit, click **Roll damage** to use the Game Aid’s normal sheet damage workflow. **End turn** marks the turn finished in GCO so you can edit your next draft. Advance initiative with the standard Combat Tracker.
+After a hit, click **Roll damage** to use the Game Aid’s normal sheet damage workflow. **End turn** marks your combatant **Unready** and finishes the turn in GCO so you can edit your next draft. Advance initiative with the standard Combat Tracker.
 
 Confirming a plan whispers a summary to the GMs by default. In **Game Settings → Configure Settings → GURPS Combat Oracle**, set **Confirmed plan whisper** to **Off** or choose **Whisper to a named user** and enter their Foundry username in **Plan whisper recipient**.
 
 The queued route shows the selected draft maneuver’s Move allowance. For a standing character with Move 7 and a one-yard Step, a four-yard route exceeds **Attack** and fits **Move and Attack**. The planner can switch the draft to a maneuver that fits. The Game Aid’s live maneuver changes when you confirm the plan. At that point playback and the remaining-movement display count movement already spent this turn.
 
-The **Maneuver** menu in either view lists the Game Aid’s currently enabled maneuvers, including optional maneuvers enabled by the GM. GCO applies the selected maneuver through the Game Aid. Use the Game Aid to resolve actions such as a Feint, a Wait trigger, or Suppression Fire.
+The **Maneuver** menu in either view lists the Game Aid’s enabled choices, including optional maneuvers enabled by the GM. Choose a specific All-Out Attack or All-Out Defense form. GCO confirms the maneuver on your turn in the active encounter, including while paused. Resume the game to move, roll, or perform a maneuver action.
+
+### Maneuver actions
+
+- **Attack** and the applicable All-Out Attack forms offer separate attack and damage rolls. **Move** offers queued movement, and **Do Nothing** offers **End turn**.
+- **Feint** and **All-Out Attack (Feint)** roll the selected sheet combat skill against the planned opponent. Resolve the opponent’s roll and the contest at the table.
+- **Concentrate** rolls the selected sheet spell. The Game Aid handles the roll, and the player resolves casting time, costs, and spell effects.
+- **Aim**, **Evaluate**, and **Wait** can set the planned target. Resolve the Wait trigger at the table. **Ready** and **Suppression Fire** open the Game Aid sheet for their actions.
+- **Change Posture** applies the selected posture through the Game Aid. **All-Out Defense** forms offer their corresponding defense rolls while the maneuver is active, including on an opponent’s turn.
 
 ## Attack comparisons
 
@@ -43,7 +51,7 @@ To check the comparison, give the Guard Dodge 8, Parry 10, Block 11, Torso DR 4,
 
 ## Spell planning and rule references
 
-1. Choose **Concentrate** in Basic or Advanced, then choose a spell from your sheet in **Spell plan**. The planner shows recorded spell skill, casting time, costs, duration, class, college, resistance, and notes as available. The spell selection stays in that combatant’s private draft when you switch maneuvers. Use the Game Aid’s normal spell workflow to cast. [GURPS 4e Game Aid](https://foundryvtt.com/packages/gurps)
+1. Choose **Concentrate** in Basic or Advanced, then choose a spell from your sheet in **Spell plan**. The planner shows recorded spell skill, casting time, costs, duration, class, college, resistance, and notes as available. The spell selection stays in that combatant’s private draft when you switch maneuvers. Confirm the plan and click **Roll selected spell** to open the Game Aid roll. [GURPS 4e Game Aid](https://foundryvtt.com/packages/gurps)
 2. GCO enables **GURPS Rules Lookup** automatically when GRL is active in the world. Use the **⋮** window menu to turn the integration off or on for your user. Click a linked term to see matching book and page entries. **Open GRL search** opens the term in the GRL sidebar for broader results. Matching uses the spell’s original sheet name when available and follows the world’s GRL Dungeon Fantasy RPG filter. [GURPS Rules Lookup](https://foundryvtt.com/packages/GURPSRulesLookup)
 3. Click a reference to open a PDF configured in the Game Aid and accessible to your user. The book and page stay visible when the PDF is unavailable. The spell’s recorded sheet page reference is also shown when present. GRL is optional.
 
@@ -51,7 +59,7 @@ GRL 0.5.13 registers a `rulesSearch` sidebar tab and has no public search API. T
 
 ## Combat readiness
 
-Click **Unready** beside your character’s name in GCO to mark them **Ready**. Click again to clear it. The control is available in Basic and Advanced whenever your combatant is in the active encounter, including while another combatant acts. Each player-owned combatant starts Unready and keeps its status until an owner changes it. Anyone who can see that row in the standard Combat Tracker sees a red Unready or green Ready marker beside the portrait, with a text tooltip.
+Click **Unready** beside your character’s name in GCO to mark them **Ready**. Click again to clear it. The control is available in Basic and Advanced whenever your combatant is in the active encounter, including while another combatant acts. Each player-owned combatant starts Unready. An owner can change the status with the readiness button or clear it with **End turn**. Anyone who can see that row in the standard Combat Tracker sees a red Unready or green Ready marker beside the portrait, with a text tooltip.
 
 Readiness shares one status per combatant. The draft, target, route, attack options, and spell stay in the player’s browser. Confirming a maneuver still uses the separately configured plan whisper. GCO shows your status when using a replacement tracker.
 
@@ -62,7 +70,7 @@ Readiness shares one status per combatant. The draft, target, route, attack opti
 3. Choose **Attack**. Expect a 1 yd suggested approach and a remaining distance of 1 yd, with effective skill 14 and a 90.7% attack-roll chance. Switch to **Move and Attack** and expect effective skill 9 and 37.5%. Change back to **Attack**, use the **Basic/Advanced** switch beside the window controls to verify the same attack, target, and hit location in Advanced, then return to Basic. In the GM session, the planner follows the selected owned combat token. Give the Guard its own draft, then switch back to the PC and verify the two drafts restore independently.
 4. While it is still the Guard’s turn, click **Plot path** and click the cell between the PC and Guard. Undo that waypoint, then grab the PC and drag its preview to the same cell. Release on the map. The planner should stay open, the real token should stay still, and the draft should contain one waypoint. Finish plotting. The map should show a one-yard path and the forecast should measure one yard from its endpoint. Check that **Play move** and **Roll attack** are disabled.
 5. Advance to the PC’s turn and choose **Use plan → Confirm maneuver**. Place a movement-blocking wall across the queued path as GM. The player should see the path marked blocked and **Play move** disabled. Remove the wall, then click **Play move** as Player. Check that the PC moved one yard and the forecast now uses the current position. **Play move** should leave the current Foundry targets and chat log as they were after confirmation. Click **Roll attack** and check that the Game Aid takes over the attack against the Guard.
-6. Check that the confirmed plan sent the GM one whisper with **Move 1 yard** and **Attack Guard with Broadsword (Swing)**. Click **Roll damage** after a hit and check that the Game Aid rolls sheet damage. Click **End turn** and check that the PC stays active in the tracker while GCO allows editing the next draft. Advance the tracker to the Guard. Set the whisper to **Off** and confirm a plan on the next PC turn to verify that it sends no message.
+6. Check that the confirmed plan sent the GM one whisper with **Move 1 yard** and **Attack Guard with Broadsword (Swing)**. Click **Roll damage** after a hit and check that the Game Aid rolls sheet damage. Mark the PC **Ready**, then click **End turn**. Check that the PC becomes **Unready** and stays active in the tracker while GCO allows editing the next draft. Advance the tracker to the Guard. Set the whisper to **Off** and confirm a plan on the next PC turn to verify that it sends no message.
 
 Try Neutral, Friendly, and All in the target picker by changing the Guard’s disposition as GM. Hide the Guard and verify the Player sees **Target missing**. Move the Guard or switch the scene between square and hex to check that the preview follows the active grid. A gridless scene shows the approach line with scene distances.
 
@@ -92,6 +100,8 @@ Stacked attack options QA used a character with **Trained by a Master**. Four Ra
 Spell planning QA used **Foundry 14.370, Game Aid 0.18.27, and GRL 0.5.13**. A player selected a renamed spell inside a sheet folder, read its casting details and notes, and found its original-name reference in the planner and GRL sidebar. A synthetic configured PDF opened at page 91 in Foundry. An unconfigured book produced a setup message in Foundry. The spell draft survived reload.
 
 Maneuver and rules-link QA used the same versions. GCO’s picker matched the Game Aid’s enabled maneuver list. A player confirmed **Concentrate** and **Ready**, kept their spell when switching drafts, and finished their GCO turn while the Combat Tracker stayed on their combatant. Rule links opened indexed entries for Rapid Strike, Concentrate, and Minor Healing. The **⋮** preference hid and restored the links, and **Open GRL search** populated the sidebar.
+
+Maneuver action QA used **Foundry 14.370, Game Aid 0.18.27, and GRL 0.5.13**. A player confirmed **Aim** while paused and viewing another encounter, confirmed **Attack** before choosing a target, and opened the Minor Healing reference without opening a browser page. The player used the Game Aid’s spell, attack, Feint, and Dodge rolls and applied a sheet posture. Dodge remained available on the opponent’s turn while the player drafted **Attack**.
 
 Readiness QA used **Foundry 14.370 and Game Aid 0.18.27** with a GM and two players. A player changed readiness while waiting for their turn, and the marker updated for both other users in the standard tracker. The status survived reload, each player could change their own combatant’s status, and the pop-out tracker updated alongside the sidebar. The second player received only the readiness flag and the draft stayed in the owner’s browser. [Foundry Combat Tracker API](https://foundryvtt.com/api/v14/classes/foundry.applications.sidebar.tabs.CombatTracker.html)
 

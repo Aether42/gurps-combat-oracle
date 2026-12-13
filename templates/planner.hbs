@@ -1,5 +1,5 @@
 {{#*inline "gcoTerm"}}
-  {{#if id}}<a class="gco-rule-term" href="#gco-rule-results" data-action="showRule" data-rule="{{id}}" title="Look up {{label}}">{{label}}</a>{{else}}{{label}}{{/if}}
+  {{#if id}}<button type="button" class="gco-rule-term" data-action="showRule" data-rule="{{id}}" aria-controls="gco-rule-results" title="Look up {{label}}">{{label}}</button>{{else}}{{label}}{{/if}}
 {{/inline}}
 
 {{#*inline "gcoRuleLinks"}}
@@ -38,7 +38,7 @@
 
     <div class="gco-fields">
       <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
-        {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if unavailable}}disabled{{/if}}>{{label}}{{#if unavailable}} (Unavailable){{/if}}</option>{{/each}}
+        {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if unavailable}}disabled{{/if}}>{{#if unavailable}}Choose an available maneuver{{else}}{{label}}{{/if}}</option>{{/each}}
       </select></label>
       <p class="gco-muted">{{#if draftRule.id}}{{> gcoTerm draftRule}} · {{/if}}{{selected.movement}}</p>
     </div>
@@ -85,6 +85,24 @@
     </section>
     {{/if}}
 
+    {{#if feintSkills}}
+      <div class="gco-fields">
+        <label>Feint skill <select name="feintSkill" {{#unless editing}}disabled{{/unless}}>
+          <option value="">Choose a combat skill</option>
+          {{#each feintSkills}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}} ({{level}})</option>{{/each}}
+        </select></label>
+      </div>
+    {{/if}}
+
+    {{#if postures}}
+      <div class="gco-fields">
+        <label>New posture <select name="posture" {{#unless editing}}disabled{{/unless}}>
+          <option value="">Choose a posture</option>
+          {{#each postures}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+      </div>
+    {{/if}}
+
     {{#if attackPlan}}
     {{#unless advanced}}
       {{#if basicOptions}}
@@ -123,10 +141,10 @@
         <legend>Attack options</legend>
         <div class="gco-option-choices">
           {{#each comparison.options}}
-            <label {{#if reason}}title="{{reason}}"{{/if}}>
-              <input type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
-              <span>{{> gcoTerm term}}{{#if extraEffort}} <small class="gco-muted">· 1 FP per attack</small>{{/if}}</span>
-            </label>
+            <div class="gco-option-choice" {{#if reason}}title="{{reason}}"{{/if}}>
+              <input id="gco-option-{{id}}" type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
+              <span>{{#if term.id}}{{> gcoTerm term}}{{else}}<label for="gco-option-{{id}}">{{label}}</label>{{/if}}{{#if extraEffort}} <small class="gco-muted">· 1 FP per attack</small>{{/if}}</span>
+            </div>
           {{/each}}
         </div>
         {{#if comparison.rapid}}
@@ -144,7 +162,9 @@
         {{#if comparison.fpShortfall}}<p class="gco-missing">The cost exceeds the FP on your sheet. Check fatigue effects in the Game Aid.</p>{{/if}}
       </fieldset>
     {{/if}}
+    {{/if}}
 
+    {{#if targetPlan}}
     <section class="gco-target-box" aria-label="Draft target">
       <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if picker}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
         <span class="gco-target-caption">Target</span>
@@ -267,19 +287,18 @@
     {{else}}
       <footer class="gco-footer">
         <span class="gco-muted" role="status">{{status}}</span>
-        <button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>Use plan</button>
+        <button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>{{#if confirmed}}Plan applied{{else}}Use plan{{/if}}</button>
       </footer>
     {{/if}}
     <section class="gco-execute" aria-label="Execute plan">
-      <div class="gco-segments">
-        <button type="button" data-action="move" {{#unless canMove}}disabled{{/unless}}>Play move</button>
-        {{#if attackPlan}}
-          <button type="button" data-action="roll" {{#unless canRoll}}disabled{{/unless}}>Roll attack</button>
-          <button type="button" data-action="damage" {{#unless canDamage}}disabled{{/unless}}>Roll damage</button>
-        {{/if}}
+      <div class="gco-action-row">
+        {{#if showMove}}<button type="button" data-action="move" {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}
+        {{#each buttons}}
+          <button type="button" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
+        {{/each}}
         <button type="button" class="gco-end-turn" data-action="endTurn" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
       </div>
-      <p class="gco-muted">{{executionHint}}</p>
+      {{#if executionHint}}<p class="gco-muted">{{executionHint}}</p>{{/if}}
     </section>
   {{/if}}
 </section>

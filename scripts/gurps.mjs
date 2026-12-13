@@ -4,15 +4,16 @@ const BASIC_ATTACKS = [
 ];
 
 export const CONCENTRATE = "concentrate";
-const ALL_OUT_MELEE = ["allout_attack", "aoa_determined", "aoa_double", "aoa_feint", "aoa_strong"];
+const ALL_OUT_MELEE = ["aoa_determined", "aoa_double", "aoa_feint", "aoa_strong"];
 const RANGED_MANEUVERS = ["aoa_ranged", "committed_attack_ranged", "aoa_suppress"];
+const MANEUVER_HEADINGS = new Set(["allout_attack", "allout_defense"]);
 
 export function getManeuvers(registry = globalThis.GURPS?.Maneuvers, localize = key => game.i18n.localize(key)) {
   const entries = registry?.getAllInPlayData?.()
     ?? Object.fromEntries(Object.entries(registry?.getAllInPlay?.() ?? registry?.getAll?.() ?? {})
       .map(([id, entry]) => [id, entry.data ?? entry]));
   if (!registry) return BASIC_ATTACKS;
-  return Object.entries(entries).map(([id, entry]) => ({
+  return Object.entries(entries).filter(([id]) => !MANEUVER_HEADINGS.has(id)).map(([id, entry]) => ({
     id, label: entry.label ? localize(entry.label) : id.replaceAll("_", " "),
     move: entry.flags?.gurps?.move,
     tradeoff: BASIC_ATTACKS.find(option => option.id === id)?.tradeoff
@@ -27,7 +28,7 @@ export function weaponManeuverReason(maneuver, attack) {
   if (!isAttackManeuver(maneuver)) return "Use the Game Aid for this maneuver’s actions.";
   if (maneuver === "aoa_suppress") return "Resolve Suppression Fire in the Game Aid.";
   if (RANGED_MANEUVERS.includes(maneuver) && attack?.kind !== "ranged") return "This maneuver requires a ranged attack.";
-  if (ALL_OUT_MELEE.includes(maneuver) && maneuver !== "allout_attack" && attack?.kind !== "melee") {
+  if (ALL_OUT_MELEE.includes(maneuver) && attack?.kind !== "melee") {
     return "This maneuver requires a melee attack.";
   }
   return "";
@@ -188,12 +189,27 @@ export function getSpells(actor) {
     const id = uuid && !ids.has(uuid) ? uuid : path;
     ids.add(id);
     spells.push({
-      id, label: name,
+      id, path, label: name,
       originalName: spellText(entry.originalName), details: castingDetails,
       notes: spellText(entry.notes), pageReference: spellText(entry.pageref)
     });
   }
   return spells.sort((first, second) => first.label.localeCompare(second.label));
+}
+
+export function getFeintSkills(actor) {
+  return [...sheetEntries(actor?.system?.skills, "skills")].flatMap(([path, entry]) => {
+    const name = spellText(entry.name);
+    const level = number(entry.level) ?? number(entry.import);
+    return name && level > 0 ? [{ id: path, path, label: name, level }] : [];
+  }).sort((first, second) => first.label.localeCompare(second.label));
+}
+
+export function getPostures(gurps = globalThis.GURPS) {
+  const entries = Object.entries(gurps?.StatusEffect?.getAllPostures?.() ?? {});
+  if (!entries.length) return [];
+  return [[gurps.StatusEffectStanding, { name: gurps.StatusEffectStandingLabel }], ...entries]
+    .map(([id, entry]) => ({ id, label: game.i18n.localize(entry.name) }));
 }
 
 export function getHitLocations(actor) {

@@ -5,6 +5,7 @@ import { attackChance, attackOptionEffects, attackRollPreview, defaultTargetFilt
   readAttackChoices } from "../scripts/gurps.mjs";
 import { approach, sceneTargetRows, weaponRange } from "../scripts/scene.mjs";
 import { Drafts, actingCombatant, canUsePlan } from "../scripts/state.mjs";
+import { maneuverActions, usesTargetPicker } from "../scripts/maneuver-actions.mjs";
 
 test("3d6 uses the automatic failures and standard attack minimum", () => {
   assert.equal(attackChance(2), 0);
@@ -175,18 +176,34 @@ test("Move and Attack caps melee skill and applies ranged Bulk without the melee
 test("the planner uses the Game Aid’s pickable registry and applies its movement and attack differences", () => {
   const record = (label, move) => ({ label, flags: { gurps: { move } } });
   const enabled = { concentrate: record("Concentrate", "step"), wait: record("Wait", "none"),
-    aoa_determined: record("All-Out Attack (Determined)", "half") };
+    allout_attack: record("All-Out Attack", "half"), aoa_determined: record("All-Out Attack (Determined)", "half"),
+    allout_defense: record("All-Out Defense", "half"), aod_dodge: record("All-Out Defense (Dodge)", "half") };
   const registry = { getAllInPlayData: () => enabled,
     getAll: () => ({ ...enabled, committed_aim: record("Committed Aim", "two-steps") }) };
   const options = getManeuvers(registry, label => label);
-  assert.deepEqual(options.map(entry => entry.id), Object.keys(enabled));
+  assert.deepEqual(options.map(entry => entry.id), ["concentrate", "wait", "aoa_determined", "aod_dodge"]);
   const actor = { system: { basicmove: { value: 7 }, encumbrance: { "00000": { move: 7, level: 0, current: true } } } };
   const allowance = option => getMoveAllowance(actor, option.id, base => base, option.move);
-  assert.deepEqual(options.map(allowance), [1, 0, 3]);
+  assert.deepEqual(options.map(allowance), [1, 0, 3, 3]);
   const melee = { kind: "melee", level: 14 };
   const torso = { penalty: 0 };
   assert.equal(attackRollPreview(melee, torso, "concentrate", 0), null);
   assert.equal(attackRollPreview(melee, torso, "aoa_determined", 0).skill, 18);
+});
+
+test("maneuver actions match the selected form and only applicable plans offer a target picker", () => {
+  const ids = maneuver => maneuverActions(maneuver).map(entry => entry.id);
+  assert.deepEqual(ids("do_nothing"), []);
+  assert.deepEqual(ids("move"), []);
+  assert.deepEqual(ids("concentrate"), ["spell"]);
+  assert.deepEqual(ids("aim"), ["target"]);
+  assert.deepEqual(ids("feint"), ["feint"]);
+  assert.deepEqual(ids("aoa_feint"), ["feint", "roll", "damage"]);
+  assert.deepEqual(ids("aoa_suppress"), ["sheet"]);
+  assert.deepEqual(ids("aod_double"), ["dodge", "parry", "block"]);
+  assert.deepEqual(ids("change_posture"), ["posture"]);
+  assert.equal(usesTargetPicker("feint"), true);
+  assert.equal(usesTargetPicker("concentrate"), false);
 });
 
 test("sheet attack data prefers the prepared level and retains mode identity", () => {
@@ -259,9 +276,9 @@ test("token selection follows control, falls back to a sole combatant, and gates
   assert.equal(actingCombatant([first, second], "second"), second);
   const combat = { active: true, started: true, combatant: { id: "current" } };
   first.token.setManeuver = () => {};
-  assert.equal(canUsePlan(combat, { id: "next" }, first.token, second.token, true), false);
-  assert.equal(canUsePlan(combat, { id: "current" }, first.token, null, true), false);
-  assert.equal(canUsePlan(combat, { id: "current" }, first.token, second.token, true), true);
+  assert.equal(canUsePlan(combat, { id: "next" }, first.token, true), false);
+  assert.equal(canUsePlan(combat, { id: "current" }, first.token, false), false);
+  assert.equal(canUsePlan(combat, { id: "current" }, first.token, true), true);
 });
 
 test("target rows are nearest first and omit tokens hidden from the player", () => {
