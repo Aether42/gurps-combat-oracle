@@ -1,0 +1,91 @@
+export const GRL_ID = "GURPSRulesLookup";
+const RULES_TAB = "rulesSearch";
+let indexPromise;
+
+export function pdfReference(value) {
+  const link = typeof value === "string" ? value.trim() : "";
+  return /^(?:[a-z]+\d+|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$/i.test(link) ? link : "";
+}
+
+function ruleName(name) {
+  return name.normalize("NFKC").replace(/[‘’]/g, "'").replace(/[‐‑–—]/g, "-")
+    .trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function findRuleReferences(rows, names, kind, includeDFRPG) {
+  const terms = names.filter(Boolean).map(ruleName);
+  const matches = new Map();
+  for (const row of rows) {
+    if (typeof row?.Rule !== "string" || typeof row.Book !== "string" || !row.Book.trim() || !row.Page) continue;
+    const categories = [row.Category].flat().filter(value => typeof value === "string")
+      .flatMap(value => value.split(";")).map(value => value.trim().toLowerCase());
+    const dungeonFantasy = categories.includes("dfrpg");
+    if ((includeDFRPG === "no" && dungeonFantasy) || (includeDFRPG === "only" && !dungeonFantasy)) continue;
+    if (!categories.includes(kind === "spell" ? "spells" : "combat") && !(kind === "option" && categories.includes("techniques"))) continue;
+
+    const label = ruleName(row.Rule);
+    const title = kind === "spell" ? label.replace(/, [^,]+ colleges?$/, "")
+      : label.replace(/ \(martial arts\)$/, "").replace(/ maneuver$/, "");
+    const rank = terms.findIndex(term => term === label || term === title);
+    if (rank < 0) continue;
+    const entry = { book: row.Book.trim(), page: String(row.Page).trim(), link: pdfReference(row.Link) };
+    if (!entry.page) continue;
+    const key = `${entry.book}\t${entry.page}`;
+    const previous = matches.get(key);
+    if (!previous || rank < previous.rank || (rank === previous.rank && !previous.entry.link && entry.link)) {
+      matches.set(key, { rank, entry });
+    }
+  }
+  const results = [...matches.values()];
+  const first = Math.min(...results.map(result => result.rank));
+  return results.filter(result => result.rank === first).map(result => result.entry);
+}
+
+export async function lookupRules(names, kind) {
+  if (!game.modules.get(GRL_ID)?.active) return { status: "inactive", references: [] };
+  indexPromise ??= (async () => {
+    const response = await fetch(foundry.utils.getRoute(`modules/${GRL_ID}/assets/gurps_rules.json`));
+    if (!response.ok) throw new Error(`GRL index returned HTTP ${response.status}`);
+    const rows = await response.json();
+    if (!Array.isArray(rows)) throw new Error("GRL index is not a list of references.");
+    return rows;
+  })().catch(error => {
+    console.warn("GURPS Combat Oracle | Could not load the GRL index", error);
+    return null;
+  });
+  const rows = await indexPromise;
+  if (!rows) return { status: "unavailable", references: [] };
+  const settings = game.settings;
+  const includeDFRPG = settings.settings.has(`${GRL_ID}.IncludeDFRPG`) ? settings.get(GRL_ID, "IncludeDFRPG") : "both";
+  const references = findRuleReferences(rows, names, kind, includeDFRPG);
+  return { status: references.length ? "matched" : "missing", references };
+}
+
+export function searchGRL(query) {
+  if (!query || !game.modules.get(GRL_ID)?.active || !ui[RULES_TAB]) return false;
+  ui.sidebar.changeTab(RULES_TAB, "primary");
+  if (!ui.sidebar.expanded) ui.sidebar.expand();
+  const app = ui.sidebar.popouts?.[RULES_TAB] ?? ui[RULES_TAB];
+  const input = app.element?.querySelector('input[data-action="search"]');
+  if (input) {
+    input.value = query;
+    input.dispatchEvent(new input.ownerDocument.defaultView.Event("input", { bubbles: true }));
+    input.focus();
+  }
+  if (ui.sidebar.popouts?.[RULES_TAB]) app.bringToFront();
+  return Boolean(input);
+}
+
+export async function openRulePDF(link) {
+  link = pdfReference(link);
+  if (!link || typeof globalThis.GURPS?.executeOTF !== "function") return false;
+  const { extractBookAndPage } = await import(new URL("../../../systems/gurps/module/pdf/pdf-refs.js", import.meta.url));
+  const pages = game.journal.contents.flatMap(journal => journal.pages.contents)
+    .filter(page => page.type === "pdf" && page.system?.code);
+  const setting = GURPS.modules?.Pdf?.settings?.basicSetPDFSetting;
+  const book = extractBookAndPage(link, pages.map(page => page.system.code), setting)?.book;
+  const page = pages.find(candidate => candidate.system.code === book);
+  // The Game Aid may open a store page for an unconfigured PDF. Only hand off configured, readable journals.
+  if (!page || !page.src || !page.testUserPermission(game.user, "LIMITED")) return false;
+  return GURPS.executeOTF(`[PDF:${link}]`);
+}

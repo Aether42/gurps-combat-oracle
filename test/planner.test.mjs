@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hitChance, locationDR, penetrationPreview, sheetDamage } from "../scripts/attack-comparison.mjs";
-import { attackChance, attackRollPreview, defaultTargetFilter, getAttacks, getMoveAllowance } from "../scripts/gurps.mjs";
+import { damagePreview, hitChance, locationDR, sheetDamage, sheetDefenses } from "../scripts/attack-comparison.mjs";
+import { attackChance, attackOptionEffects, attackRollPreview, defaultTargetFilter, getAttacks, getMoveAllowance,
+  readAttackChoices } from "../scripts/gurps.mjs";
 import { approach, sceneTargetRows, weaponRange } from "../scripts/scene.mjs";
 import { Drafts, actingCombatant, canUsePlan } from "../scripts/state.mjs";
 
@@ -23,6 +24,61 @@ test("Rapid Strike models each melee attack and is unavailable in Move and Attac
   assert.equal(attackRollPreview({ ...melee, kind: "ranged" }, torso, "attack", 0, "rapid"), null);
 });
 
+test("stacked Rapid Strike costs are per attack and Telegraphic keeps the pre-bonus critical skill", () => {
+  const melee = { name: "Broadsword", kind: "melee", level: 27 };
+  const actor = { system: { FP: { value: 8 } } };
+  const choices = readAttackChoices({ options: ["rapid", "telegraphic", "mighty"], rapidCount: 3 });
+  const effects = attackOptionEffects(actor, melee, "attack", choices);
+  assert.equal(effects.reason, "");
+  assert.equal(effects.attacks, 3);
+  assert.equal(effects.rapidPenalty, 12);
+  assert.equal(effects.fpCost, 3);
+  assert.equal(effects.fpAvailable, 8);
+  assert.equal(effects.mighty, true);
+  assert.equal(effects.defenseBonus, 2);
+  const preview = attackRollPreview(melee, { penalty: 0 }, "attack", 0, effects);
+  assert.equal(preview.skill, 19);
+  assert.equal(preview.criticalChance, 10 / 216);
+});
+
+test("Rapid Strike halves its per-extra-attack penalty for sheet mastery with the covered weapon", () => {
+  const melee = { name: "Fine Broadsword", kind: "melee", level: 24 };
+  const choices = readAttackChoices({ options: ["rapid"], rapidCount: 4 });
+  const master = { system: { ads: { "00000": { name: "Training", collapsed: {
+    "00000": { name: "Weapon Master (Broadsword and Shortsword)" }
+  } } } } };
+  let effects = attackOptionEffects(master, melee, "attack", choices);
+  assert.equal(effects.mastery, "Weapon Master");
+  assert.equal(effects.rapidPenalty, 9);
+  effects = attackOptionEffects(master, { ...melee, name: "Axe" }, "attack", choices);
+  assert.equal(effects.mastery, "uncertain");
+  assert.equal(effects.rapidPenalty, 18);
+  assert.equal(attackOptionEffects(master, melee, "attack", { ...choices, mastery: "full" }).rapidPenalty, 18);
+  assert.equal(attackOptionEffects(master, { ...melee, name: "Axe" }, "attack", { ...choices, mastery: "half" }).rapidPenalty, 9);
+  const broad = { system: { ads: { "00000": { name: "Weapon Master", points: 45, notes: "Training completed in town." } } } };
+  assert.equal(attackOptionEffects(broad, melee, "attack", choices).rapidPenalty, 9);
+  assert.equal(attackOptionEffects(broad, { ...melee, name: "Punch" }, "attack", choices).rapidPenalty, 18);
+  const trained = { system: { ads: { "00000": { name: "Trained by a Master" }, "00001": { name: "Weapon Master" } } } };
+  effects = attackOptionEffects(trained, melee, "attack", choices);
+  assert.ok(["Weapon Master", "Trained by a Master"].includes(effects.mastery));
+  assert.equal(effects.rapidPenalty, 9);
+  assert.equal(attackOptionEffects(trained, { ...melee, name: "Punch" }, "attack", choices).rapidPenalty, 9);
+  const flurry = readAttackChoices({ options: ["rapid", "flurry"], rapidCount: 4 });
+  effects = attackOptionEffects(trained, melee, "attack", flurry);
+  assert.equal(effects.rapidPenalty, 4);
+  assert.equal(effects.fpCost, 4);
+});
+
+test("attack options enforce conflicts and their weapon and maneuver requirements", () => {
+  const melee = { kind: "melee", level: 18 };
+  const options = (...choices) => readAttackChoices({ options: choices });
+  assert.match(attackOptionEffects(null, melee, "attack", options("flurry")).reason, /requires Rapid Strike/);
+  assert.match(attackOptionEffects(null, melee, "attack", options("rapid", "mighty", "flurry")).reason, /do not stack/);
+  assert.match(attackOptionEffects(null, melee, "move_and_attack", options("mighty")).reason, /requires the Attack maneuver/);
+  assert.match(attackOptionEffects(null, { kind: "ranged" }, "attack", options("rapid", "mighty")).reason, /require a melee attack/);
+  assert.equal(attackOptionEffects(null, melee, "move_and_attack", options("telegraphic")).reason, "");
+});
+
 test("Telegraphic Attack improves the attack roll and defense without expanding the critical range", () => {
   const melee = { level: 15, kind: "melee" };
   const torso = { penalty: 0 };
@@ -37,6 +93,19 @@ test("Telegraphic Attack improves the attack roll and defense without expanding 
   assert.ok(hitChance(telegraphic, 8) < hitChance(normal, 8));
   assert.equal(attackRollPreview(melee, torso, "move_and_attack", 0, "telegraphic").skill, 9);
   assert.equal(attackRollPreview({ ...melee, kind: "ranged" }, torso, "attack", 0, "telegraphic"), null);
+});
+
+test("defense comparisons use prepared sheet scores and keep unavailable defenses distinct", () => {
+  const defender = { system: { currentdodge: "8", dodge: { value: 9 }, equippedparry: "10F", equippedblock: 11 } };
+  const scores = sheetDefenses(defender);
+  assert.deepEqual(scores, { dodge: 8, parry: 10, block: 11 });
+  assert.deepEqual(sheetDefenses({ system: { dodge: { value: 9 }, equippedparry: 0, equippedblock: "-" } }),
+    { dodge: 9, parry: null, block: null });
+  const roll = attackRollPreview({ level: 14, kind: "melee" }, { penalty: 0 }, "attack", 0);
+  assert.ok(hitChance(roll, scores.dodge) > hitChance(roll, scores.parry));
+  assert.ok(hitChance(roll, scores.parry) > hitChance(roll, scores.block));
+  assert.equal(hitChance(roll, undefined), null);
+  assert.equal(hitChance(roll, null), roll.chance);
 });
 
 test("location DR distinguishes known zero, damage-type overrides, and an unresolved split", () => {
@@ -57,16 +126,43 @@ test("location DR distinguishes known zero, damage-type overrides, and an unreso
 test("a normal hit uses sheet dice, armor divisor, half damage, and a penetrating threshold", () => {
   const actor = { system: { swing: "1d-1" } };
   const gurps = { parselink: () => ({ action: { type: "deriveddamage", derivedformula: "sw",
-    formula: "+3(2)", damagetype: "cut" } }) };
-  const { type, profile } = sheetDamage({ damage: "sw+3(2) cut" }, actor, gurps);
+    formula: "+3(2)", damagetype: "cut" } }), DamageTables: { woundModifiers: { cut: { multiplier: 1.5 } } } };
+  const { type, profile, woundingMultiplier, injuryUnit } = sheetDamage({ damage: "sw+3(2) cut" }, actor, gurps);
   assert.equal(type, "cut");
+  assert.equal(woundingMultiplier, 1.5);
+  assert.equal(injuryUnit, "HP");
   assert.deepEqual(profile, { count: 1, flat: 2, armorDivisor: 2, minimum: 1, multiplier: 1 });
-  assert.deepEqual(penetrationPreview(profile, 6, 2, false), { chance: 4 / 6, effectiveDR: 3 });
-  assert.deepEqual(penetrationPreview(profile, 6, 1, true), { chance: 1 / 6, effectiveDR: 3 });
+  const ordinary = damagePreview(profile, { dr: 6, threshold: 2, halfDamage: false, woundingMultiplier });
+  assert.equal(ordinary.chance, 4 / 6);
+  assert.equal(ordinary.effectiveDR, 3);
+  assert.equal(ordinary.averageDamage, 5.5);
+  assert.equal(ordinary.averagePenetration, 2.5);
+  assert.equal(ordinary.averageInjury, 3.5);
+  const half = damagePreview(profile, { dr: 6, threshold: 1, halfDamage: true, woundingMultiplier });
+  assert.equal(half.chance, 1 / 6);
+  assert.equal(half.averagePenetration, 1 / 6);
+  assert.equal(half.averageInjury, 1 / 6);
   assert.equal(weaponRange({ kind: "ranged", range: "10/50" }).halfDamage, 10);
   assert.equal(weaponRange({ kind: "ranged", range: "50" }).halfDamage, null);
   const special = { parselink: () => ({ action: { type: "damage", formula: "2d", damagetype: "cr", extdamagetype: "ex" } }) };
   assert.deepEqual(sheetDamage({ damage: "2d cr ex" }, actor, special), { type: "cr" });
+});
+
+test("damage averages subtract armor and round injury for each roll before averaging", () => {
+  const profile = { count: 1, flat: 2, armorDivisor: 1, minimum: 1, multiplier: 1 };
+  const cutting = damagePreview(profile, { dr: 4, threshold: 1, woundingMultiplier: 1.5 });
+  assert.equal(cutting.averageDamage, 5.5);
+  assert.ok(Math.abs(cutting.averagePenetration - 10 / 6) < 1e-9);
+  assert.ok(Math.abs(cutting.averageInjury - 14 / 6) < 1e-9);
+  const stopped = damagePreview(profile, { dr: 8, threshold: 1, woundingMultiplier: 0.5 });
+  assert.equal(stopped.averagePenetration, 0);
+  assert.equal(stopped.averageInjury, 0);
+  const piercing = damagePreview({ ...profile, count: 0, flat: 5 }, { dr: 4, threshold: 1, woundingMultiplier: 0.5 });
+  assert.equal(piercing.averageInjury, 1);
+  const unknown = damagePreview(profile, { dr: null, threshold: 1, woundingMultiplier: 1.5 });
+  assert.equal(unknown.averageDamage, 5.5);
+  assert.equal(unknown.averagePenetration, null);
+  assert.equal(unknown.averageInjury, null);
 });
 
 test("Move and Attack caps melee skill and applies ranged Bulk without the melee cap", () => {
@@ -186,19 +282,32 @@ test("a pin keeps its attack, location, maneuver and option across draft edits a
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   try {
     values.set("legacy", JSON.stringify({ attackId: "melee.00000" }));
+    values.set("legacy-defense", JSON.stringify({ defenseScore: 0 }));
     const drafts = new Drafts();
     assert.equal(drafts.get("legacy").pinned, null);
-    assert.equal(drafts.get("legacy").attackOption, "standard");
-    const pin = { attackId: "melee.00000", locationId: "Torso", maneuver: "attack", attackOption: "standard" };
+    assert.deepEqual(drafts.get("legacy").attackChoices, readAttackChoices());
+    assert.equal(drafts.get("legacy-defense").defenseType, "manual");
+    values.set("old-rapid", JSON.stringify({ attackOption: "telegraphic", pinned: {
+      attackId: "melee.00000", locationId: "Torso", maneuver: "attack", attackOption: "rapid"
+    } }));
+    const migrated = drafts.get("old-rapid");
+    assert.deepEqual(migrated.attackChoices.options, ["telegraphic"]);
+    assert.deepEqual(migrated.pinned.attackChoices, { options: ["rapid"], rapidCount: 2, mastery: "auto" });
+    const pin = { attackId: "melee.00000", locationId: "Torso", maneuver: "attack",
+      attackChoices: readAttackChoices({ options: ["rapid", "mighty"], rapidCount: 4, mastery: "half" }) };
     drafts.update("legacy", { pinned: pin });
-    drafts.update("legacy", { attackId: "melee.00001", locationId: "Face", attackOption: "telegraphic",
-      defenseScore: 0, damageThreshold: 3 });
+    drafts.update("legacy", { attackId: "melee.00001", locationId: "Face", attackChoices: readAttackChoices(null, "telegraphic"),
+      defenseScore: 0, defenseType: "manual", damageThreshold: 3 });
     const reloaded = new Drafts();
     assert.deepEqual(reloaded.get("legacy").pinned, pin);
-    assert.equal(reloaded.get("legacy").attackOption, "telegraphic");
+    assert.deepEqual(reloaded.get("legacy").attackChoices.options, ["telegraphic"]);
     assert.equal(reloaded.get("legacy").defenseScore, 0);
+    assert.equal(reloaded.get("legacy").defenseType, "manual");
     assert.equal(reloaded.get("legacy").damageThreshold, 3);
     assert.equal(reloaded.get("another combatant").pinned, null);
+    assert.equal(reloaded.get("another combatant").defenseType, "none");
+    reloaded.update("legacy", { defenseType: "block" });
+    assert.equal(new Drafts().get("legacy").defenseType, "block");
   } finally {
     delete globalThis.localStorage;
   }

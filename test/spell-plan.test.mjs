@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { getSpells } from "../scripts/gurps.mjs";
+import { findRuleReferences, lookupRules, pdfReference } from "../scripts/rules-lookup.mjs";
+import { Drafts } from "../scripts/state.mjs";
+
+test("the spell picker reads prepared sheet fields and includes spells in collapsed containers", () => {
+  const actor = { system: { spells: {
+    "00000": { name: "Healing", collapsed: {
+      "00000": { uuid: "spell-minor", name: "Field Remedy", originalName: "Minor Healing", level: 15, import: 13,
+        cost: "1–3", maintain: 0, duration: "Instant", casttime: "1 second", class: "Regular", college: "Healing",
+        resist: "HT", notes: "First line\nSecond line", pageref: "M91" }
+    } },
+    "00001": { name: "Apportation", import: "12" }
+  } } };
+  const [apportation, healing] = getSpells(actor);
+  assert.deepEqual([apportation.label, apportation.id, healing.label, healing.id],
+    ["Apportation", "spells.00001", "Field Remedy", "spell-minor"]);
+  assert.deepEqual(Object.fromEntries(healing.details.map(({ label, value }) => [label, value])), {
+    "Spell skill": 15, "Casting time": "1 second", Duration: "Instant", "Casting cost": "1–3",
+    "Maintenance cost": "0", Class: "Regular", College: "Healing", Resistance: "HT"
+  });
+  assert.equal(healing.originalName, "Minor Healing");
+  assert.equal(healing.notes, "First line\nSecond line");
+  assert.equal(healing.pageReference, "M91");
+});
+
+test("GRL lookup matches spell names with college suffixes and honors the world filter", () => {
+  const rows = [
+    { Rule: "Minor Healing Potion", Category: ["Spells", "Gear"], Book: "Gear", Page: 12, Link: "G12" },
+    { Rule: "Minor Healing, Healing College", Category: "Spells; Magic", Book: "Magic", Page: "91", Link: "M91" },
+    { Rule: "Minor Healing, Healing College", Category: ["DFRPG", "Spells"], Book: "DFRPG: Spells", Page: 37, Link: "DFS37" },
+    { Rule: "Minor Healing, Healing College", Category: ["Spells"], Book: "Magic", Page: 91, Link: "M91" },
+    { Rule: "Field Remedy", Category: ["Spells"], Book: "Other", Page: 30, Link: "O30" }
+  ];
+  assert.deepEqual(findRuleReferences(rows, ["Minor Healing", "Field Remedy"], "spell", "both"), [
+    { book: "Magic", page: "91", link: "M91" },
+    { book: "DFRPG: Spells", page: "37", link: "DFS37" }
+  ]);
+  assert.deepEqual(findRuleReferences(rows, ["Minor Healing"], "spell", "no").map(entry => entry.link), ["M91"]);
+  assert.deepEqual(findRuleReferences(rows, ["Minor Healing"], "spell", "only").map(entry => entry.link), ["DFS37"]);
+  assert.deepEqual(findRuleReferences(rows, ["Healing"], "spell", "both"), []);
+});
+
+test("GRL preserves book and page when a link is unusable and distinguishes combat options", () => {
+  const rows = [
+    { Rule: "Move and Attack Maneuver", Category: ["Combat"], Book: "Basic", Page: 365, Link: "B365" },
+    { Rule: "Rapid Strike (Martial Arts)", Category: ["Combat"], Book: "Martial Arts", Page: 127, Link: "MA127" },
+    { Rule: "Rapid Strike with Thrown Weapons", Category: ["Combat"], Book: "Martial Arts", Page: 120, Link: "MA120" },
+    { Rule: "Rapid Strike", Category: ["Combat"], Book: "Another Book", Page: "A-10", Link: "[/r 3d6]" }
+  ];
+  assert.deepEqual(findRuleReferences(rows, ["Move and Attack"], "maneuver", "both").map(entry => entry.link), ["B365"]);
+  assert.deepEqual(findRuleReferences(rows, ["Rapid Strike"], "option", "both"), [
+    { book: "Martial Arts", page: "127", link: "MA127" }, { book: "Another Book", page: "A-10", link: "" }
+  ]);
+  assert.equal(pdfReference(" DFRPG:A-12 "), "DFRPG:A-12");
+  assert.equal(pdfReference("https://example.com/M91"), "");
+  assert.equal(pdfReference("M91, [/r 3d6]"), "");
+});
+
+test("GRL remains optional and a spell selection persists per combatant", async t => {
+  const storage = new Map();
+  const { game, localStorage } = globalThis;
+  globalThis.game = { modules: new Map() };
+  globalThis.localStorage = {
+    getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)
+  };
+  t.after(() => Object.assign(globalThis, { game, localStorage }));
+  assert.deepEqual(await lookupRules(["Minor Healing"], "spell"), { status: "inactive", references: [] });
+  const drafts = new Drafts();
+  drafts.update("mage", { spellId: "spell-minor" });
+  assert.equal(new Drafts().get("mage").spellId, "spell-minor");
+  assert.equal(new Drafts().get("guard").spellId, "");
+});

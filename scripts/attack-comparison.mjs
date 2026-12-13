@@ -1,6 +1,30 @@
 import { attackChance, number } from "./gurps.mjs";
 
+export const DEFENSE_OPTIONS = [
+  { id: "none", label: "No active defense" },
+  { id: "dodge", label: "Dodge" },
+  { id: "parry", label: "Parry" },
+  { id: "block", label: "Block" },
+  { id: "manual", label: "Manual score" }
+];
+
+function sheetDefense(value) {
+  // A weapon defense can have a fencing or unbalanced suffix. Zero means no prepared defense.
+  const score = number(typeof value === "string" ? value.trim().replace(/^([+-]?\d+)[fu]$/i, "$1") : value);
+  return Number.isSafeInteger(score) && score > 0 ? score : null;
+}
+
+export function sheetDefenses(actor) {
+  const stats = actor?.system;
+  return {
+    dodge: sheetDefense(stats?.currentdodge) ?? sheetDefense(stats?.dodge?.value),
+    parry: sheetDefense(stats?.equippedparry) ?? sheetDefense(stats?.parry),
+    block: sheetDefense(stats?.equippedblock) ?? sheetDefense(stats?.block)
+  };
+}
+
 export function hitChance(roll, defense) {
+  if (defense === undefined) return null;
   if (defense === null) return roll.chance;
   const defended = attackChance(Math.max(4, defense + roll.defenseBonus));
   return roll.criticalChance + (roll.chance - roll.criticalChance) * (1 - defended);
@@ -32,7 +56,7 @@ export function sheetDamage(attack, actor, gurps = globalThis.GURPS) {
   }
   if (!["damage", "deriveddamage"].includes(action?.type)) return {};
   const type = gurps?.DamageTables?.translate?.(action.damagetype) || action.damagetype;
-  if (action.next || action.accumulate || action.extdamagetype || action.hitlocation) return { type };
+  if (action.next || action.accumulate || action.extdamagetype || action.hitlocation || ["kb", "injury"].includes(type)) return { type };
   let formula = action.formula;
   if (action.type === "deriveddamage") {
     const base = /^sw/i.test(action.derivedformula) ? actor.system?.swing : actor.system?.thrust;
@@ -50,25 +74,50 @@ export function sheetDamage(attack, actor, gurps = globalThis.GURPS) {
   const armorDivisor = divisor === undefined ? 1 : Number(divisor);
   if (count > 100 || !Number.isSafeInteger(flat) || !Number.isFinite(multiplier) || multiplier <= 0
     || !Number.isFinite(armorDivisor) || armorDivisor === 0) return { type };
-  return { type, profile: { count, flat, multiplier, armorDivisor, minimum: minimum || type !== "cr" ? 1 : 0 } };
+  const wound = gurps?.DamageTables?.woundModifiers?.[type];
+  return {
+    type, woundingMultiplier: number(wound?.multiplier), injuryUnit: wound?.resource ? type : type === "fat" ? "FP" : "HP",
+    profile: { count, flat, multiplier, armorDivisor, minimum: minimum || type !== "cr" ? 1 : 0 }
+  };
 }
 
-export function penetrationPreview(profile, dr, threshold, halfDamage) {
+export function damagePreview(profile, { dr, threshold, halfDamage, woundingMultiplier }) {
   const { armorDivisor, count, flat, multiplier, minimum } = profile;
-  const effectiveDR = armorDivisor === -1 ? 0
-    : (armorDivisor < 1 && dr === 0 ? 1 : Math.floor(dr / armorDivisor));
-  let probabilities = [1];
-  for (let die = 0; die < count; die++) {
-    const next = new Array(probabilities.length + 6).fill(0);
-    probabilities.forEach((probability, total) => {
-      for (let face = 1; face <= 6; face++) next[total + face] += probability / 6;
-    });
-    probabilities = next;
+  let effectiveDR = null;
+  if (dr !== null) {
+    effectiveDR = armorDivisor === -1 ? 0
+      : (armorDivisor < 1 && dr === 0 ? 1 : Math.floor(dr / armorDivisor));
   }
-  const chance = probabilities.reduce((sum, probability, total) => {
-    let damage = Math.max(minimum, total + flat) * multiplier;
-    if (halfDamage) damage = Math.floor(damage / 2);
-    return damage - effectiveDR >= threshold ? sum + probability : sum;
-  }, 0);
-  return { chance: Math.min(1, chance), effectiveDR };
+  const canEstimateInjury = effectiveDR !== null && woundingMultiplier > 0;
+  let counts = [1];
+  for (let die = 0; die < count; die++) {
+    const next = new Array(counts.length + 6).fill(0);
+    counts.forEach((frequency, total) => {
+      for (let face = 1; face <= 6; face++) next[total + face] += frequency;
+    });
+    counts = next;
+  }
+  let totalDamage = 0;
+  let totalPenetration = 0;
+  let totalInjury = 0;
+  let reachedThreshold = 0;
+  counts.forEach((frequency, total) => {
+    const rolled = Math.max(minimum, total + flat) * multiplier;
+    totalDamage += rolled * frequency;
+    if (effectiveDR === null) return;
+    const damage = halfDamage ? Math.floor(rolled / 2) : rolled;
+    const penetrating = Math.max(0, damage - effectiveDR);
+    totalPenetration += penetrating * frequency;
+    if (penetrating >= threshold) reachedThreshold += frequency;
+    if (canEstimateInjury && penetrating > 0) {
+      totalInjury += Math.max(1, Math.floor(penetrating * woundingMultiplier)) * frequency;
+    }
+  });
+  const outcomes = 6 ** count;
+  return {
+    effectiveDR, averageDamage: totalDamage / outcomes,
+    averagePenetration: effectiveDR === null ? null : totalPenetration / outcomes,
+    chance: effectiveDR === null ? null : Math.min(1, reachedThreshold / outcomes),
+    averageInjury: canEstimateInjury ? totalInjury / outcomes : null
+  };
 }

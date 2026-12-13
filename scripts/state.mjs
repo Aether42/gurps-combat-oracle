@@ -1,4 +1,5 @@
-import { ATTACK_OPTIONS, defaultTargetFilter, MANEUVERS } from "./gurps.mjs";
+import { defaultTargetFilter, MANEUVERS, readAttackChoices } from "./gurps.mjs";
+import { DEFENSE_OPTIONS } from "./attack-comparison.mjs";
 import { readRoute } from "./movement.mjs";
 
 export const MODULE_ID = "gurps-combat-oracle";
@@ -8,16 +9,16 @@ export const FILTERS = ["hostile", "neutral", "friendly", "all"];
 export function newDraft() {
   return {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
-    filter: defaultTargetFilter(INTENT), route: null, attackOption: "standard",
-    pinned: null, defenseScore: null, damageThreshold: 1
+    filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
+    pinned: null, defenseType: "none", defenseScore: null, damageThreshold: 1, spellId: ""
   };
 }
 
 function readPin(pin) {
   if (typeof pin?.attackId !== "string" || !pin.attackId || typeof pin.locationId !== "string"
-    || !MANEUVERS.some(entry => entry.id === pin.maneuver)
-    || !ATTACK_OPTIONS.some(entry => entry.id === pin.attackOption)) return null;
-  return { attackId: pin.attackId, locationId: pin.locationId, maneuver: pin.maneuver, attackOption: pin.attackOption };
+    || !MANEUVERS.some(entry => entry.id === pin.maneuver)) return null;
+  return { attackId: pin.attackId, locationId: pin.locationId, maneuver: pin.maneuver,
+    attackChoices: readAttackChoices(pin.attackChoices, pin.attackOption) };
 }
 
 export function actingCombatant(entries, lastControlledId) {
@@ -45,13 +46,15 @@ export class Drafts {
         data = null;
       }
       const draft = newDraft();
-      for (const field of ["attackId", "targetId", "locationId"]) {
+      for (const field of ["attackId", "targetId", "locationId", "spellId"]) {
         if (typeof data?.[field] === "string") draft[field] = data[field];
       }
       if (data?.maneuver === "move_and_attack") draft.maneuver = data.maneuver;
-      if (ATTACK_OPTIONS.some(entry => entry.id === data?.attackOption)) draft.attackOption = data.attackOption;
+      draft.attackChoices = readAttackChoices(data?.attackChoices, data?.attackOption);
       draft.pinned = readPin(data?.pinned);
       if (Number.isSafeInteger(data?.defenseScore)) draft.defenseScore = data.defenseScore;
+      if (DEFENSE_OPTIONS.some(entry => entry.id === data?.defenseType)) draft.defenseType = data.defenseType;
+      else if (draft.defenseScore !== null) draft.defenseType = "manual";
       if (Number.isSafeInteger(data?.damageThreshold) && data.damageThreshold > 0) draft.damageThreshold = data.damageThreshold;
       if (FILTERS.includes(data?.filter)) draft.filter = data.filter;
       draft.route = readRoute(data?.route);

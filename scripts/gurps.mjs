@@ -4,16 +4,85 @@ export const MANEUVERS = [
 ];
 
 export const ATTACK_OPTIONS = [
-  { id: "standard", label: "Standard attack", skill: 0, defense: 0 },
-  { id: "rapid", label: "Rapid Strike", skill: -6, defense: 0 },
-  { id: "telegraphic", label: "Telegraphic Attack", skill: 4, defense: 2 }
+  { id: "rapid", label: "Rapid Strike", attackOnly: true },
+  { id: "telegraphic", label: "Telegraphic Attack" },
+  { id: "mighty", label: "Mighty Blow", attackOnly: true, extraEffort: true },
+  { id: "flurry", label: "Flurry of Blows", attackOnly: true, extraEffort: true }
 ];
 
-export function attackOptionReason(attack, maneuver, option) {
-  if (option === "standard") return "";
-  if (attack?.kind !== "melee") return "This option requires a melee attack.";
-  if (option === "rapid" && maneuver === "move_and_attack") return "Rapid Strike requires Attack in this planner.";
+export const RAPID_MASTERY = [
+  { id: "auto", label: "Use sheet traits" },
+  { id: "full", label: "Full penalty" },
+  { id: "half", label: "Mastery applies" }
+];
+
+export function readAttackChoices(value, legacyOption) {
+  const selected = Array.isArray(value?.options) ? value.options : [legacyOption];
+  return {
+    options: ATTACK_OPTIONS.filter(option => selected.includes(option.id)).map(option => option.id),
+    rapidCount: Number.isSafeInteger(value?.rapidCount) && value.rapidCount >= 2 ? value.rapidCount : 2,
+    mastery: RAPID_MASTERY.some(entry => entry.id === value?.mastery) ? value.mastery : "auto"
+  };
+}
+
+export function attackOptionsReason(attack, maneuver, choices) {
+  const options = ATTACK_OPTIONS.filter(entry => choices.options.includes(entry.id));
+  if (!options.length) return "";
+  if (attack?.kind !== "melee") return "These options require a melee attack.";
+  const requiresAttack = options.find(entry => entry.attackOnly);
+  if (requiresAttack && maneuver !== "attack") return `${requiresAttack.label} requires the Attack maneuver.`;
+  if (options.filter(entry => entry.extraEffort).length > 1) return "Choose Mighty Blow or Flurry of Blows. Extra-effort attack options do not stack.";
+  if (choices.options.includes("flurry") && !choices.options.includes("rapid")) return "Flurry of Blows requires Rapid Strike.";
   return "";
+}
+
+function normalizedWeapon(value) {
+  return typeof value === "string" ? value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() : "";
+}
+
+function rapidMastery(actor, attack) {
+  const weaponNames = [attack?.name, attack?.originalName].map(normalizedWeapon).filter(Boolean);
+  const unarmed = weaponNames.some(name => /^(unarmed|punch|kick|bite|claw|head butt|headbutt|brawling|boxing|karate|judo|wrestling|sumo wrestling)$/.test(name));
+  let weaponMaster = false;
+  for (const [, trait] of sheetEntries(actor?.system?.ads, "ads")) {
+    if (trait.disabled === true || trait.enabled === false) continue;
+    const names = [trait.name, trait.originalName].filter(name => typeof name === "string").map(name => name.trim());
+    if (names.some(name => /^trained by a master\b/i.test(name))) return "Trained by a Master";
+    const matchedNames = names.filter(name => /^weapon master\b/i.test(name));
+    if (!matchedNames.length || unarmed) continue;
+    weaponMaster = true;
+    const scopes = matchedNames.flatMap(name => name.replace(/^weapon master\b/i, "").split(/[,\n;/]|\band\b/i))
+      .map(normalizedWeapon).filter(Boolean);
+    const points = number(trait.points);
+    if (!scopes.length && points === 45) return "Weapon Master";
+    const notes = typeof trait.notes === "string" ? trait.notes.trim() : "";
+    if (notes && notes.length < 85) scopes.push(...notes.split(/[,\n;/]|\band\b/i).map(normalizedWeapon).filter(Boolean));
+    if (scopes.some(scope => /^all (?:muscle powered )?(?:melee )?weapons$/.test(scope)
+      || weaponNames.some(weapon => ` ${weapon} `.includes(` ${scope} `)))) return "Weapon Master";
+    if (!scopes.length && points === null) return "Weapon Master";
+  }
+  return weaponMaster ? "uncertain" : null;
+}
+
+export function attackOptionEffects(actor, attack, maneuver, choices) {
+  const reason = attackOptionsReason(attack, maneuver, choices);
+  const rapid = choices.options.includes("rapid");
+  const mighty = choices.options.includes("mighty");
+  const flurry = choices.options.includes("flurry");
+  const telegraphic = choices.options.includes("telegraphic");
+  const attacks = rapid ? choices.rapidCount : 1;
+  const mastery = !rapid || choices.mastery === "full" ? null
+    : choices.mastery === "half" ? "Mastery applies" : rapidMastery(actor, attack);
+  const mastered = mastery && mastery !== "uncertain";
+  const perExtraAttack = mastered ? 3 : 6;
+  const rapidPenalty = Math.floor((attacks - 1) * perExtraAttack / (flurry ? 2 : 1));
+  const fpCost = mighty || flurry ? attacks : 0;
+  return {
+    reason, attacks, rapidPenalty, fpCost, mighty, mastery,
+    fpAvailable: number(actor?.system?.FP?.value),
+    skillModifier: (telegraphic ? 4 : 0) - rapidPenalty, criticalSkillModifier: -rapidPenalty,
+    defenseBonus: telegraphic ? 2 : 0
+  };
 }
 
 export function number(value) {
@@ -30,30 +99,66 @@ export function maneuverLabel(id) {
   return MANEUVERS.find(maneuver => maneuver.id === id)?.label ?? id.replaceAll("_", " ");
 }
 
+function* sheetEntries(entries, parent) {
+  for (const [key, entry] of Object.entries(entries ?? {})) {
+    if (!entry || typeof entry !== "object") continue;
+    const path = `${parent}.${key}`;
+    yield [path, entry];
+    yield* sheetEntries(entry.contains, `${path}.contains`);
+    yield* sheetEntries(entry.collapsed, `${path}.collapsed`);
+  }
+}
+
 export function getAttacks(actor) {
   const attacks = [];
-  function collect(entries, kind, parent) {
-    for (const [key, entry] of Object.entries(entries ?? {})) {
-      if (!entry || typeof entry !== "object") continue;
-      const path = `${parent}.${key}`;
-      if (entry.name) {
-        attacks.push({
-          id: path,
-          label: entry.mode ? `${entry.name} (${entry.mode})` : entry.name,
-          kind,
-          level: number(entry.level) ?? number(entry.import),
-          damage: entry.damage,
-          reach: entry.reach,
-          range: entry.range,
-          bulk: number(entry.bulk)
-        });
-      }
-      collect(entry.contains, kind, `${path}.contains`);
-      collect(entry.collapsed, kind, `${path}.collapsed`);
+  for (const kind of ["melee", "ranged"]) {
+    for (const [id, entry] of sheetEntries(actor.system?.[kind], kind)) {
+      if (!entry.name) continue;
+      attacks.push({
+        id,
+        name: entry.name,
+        originalName: entry.originalName,
+        label: entry.mode ? `${entry.name} (${entry.mode})` : entry.name,
+        kind,
+        level: number(entry.level) ?? number(entry.import),
+        damage: entry.damage,
+        reach: entry.reach,
+        range: entry.range,
+        bulk: number(entry.bulk)
+      });
     }
   }
-  for (const kind of ["melee", "ranged"]) collect(actor.system?.[kind], kind, kind);
   return attacks;
+}
+
+function spellText(value) {
+  return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+}
+
+export function getSpells(actor) {
+  const spells = [];
+  const ids = new Set();
+  for (const [path, entry] of sheetEntries(actor.system?.spells, "spells")) {
+    const name = spellText(entry.name);
+    const level = number(entry.level) ?? number(entry.import);
+    const castingDetails = [
+      ["Casting time", entry.casttime], ["Duration", entry.duration],
+      ["Casting cost", entry.cost], ["Maintenance cost", entry.maintain],
+      ["Class", entry.class], ["College", entry.college], ["Resistance", entry.resist]
+    ].map(([label, value]) => ({ label, value: spellText(value) })).filter(detail => detail.value);
+    const hasChildren = Object.keys(entry.contains ?? {}).length || Object.keys(entry.collapsed ?? {}).length;
+    if (!name || entry.type === "spell_container" || (hasChildren && !(level > 0) && !castingDetails.length)) continue;
+    if (level > 0 && entry.relativelevel !== "-") castingDetails.unshift({ label: "Spell skill", value: level });
+    const uuid = spellText(entry.uuid);
+    const id = uuid && !ids.has(uuid) ? uuid : path;
+    ids.add(id);
+    spells.push({
+      id, label: name,
+      originalName: spellText(entry.originalName), details: castingDetails,
+      notes: spellText(entry.notes), pageReference: spellText(entry.pageref)
+    });
+  }
+  return spells.sort((first, second) => first.label.localeCompare(second.label));
 }
 
 export function getHitLocations(actor) {
@@ -129,11 +234,10 @@ export function attackChance(skill) {
   return successes / 216;
 }
 
-export function attackRollPreview(attack, location, maneuver, rangeModifier, option = "standard") {
+export function attackRollPreview(attack, location, maneuver, rangeModifier, effects = {}) {
   if (attack?.level == null || location?.penalty == null || rangeModifier == null) return null;
-  if (attackOptionReason(attack, maneuver, option)) return null;
-  const combatOption = ATTACK_OPTIONS.find(entry => entry.id === option);
-  if (!combatOption) return null;
+  if (typeof effects === "string") effects = attackOptionEffects(null, attack, maneuver, readAttackChoices(null, effects));
+  if (effects.reason) return null;
   let maneuverModifier = 0;
   const moving = maneuver === "move_and_attack";
   if (moving && attack.kind === "melee") maneuverModifier = -4;
@@ -143,11 +247,11 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier, opt
   }
   const cap = moving && attack.kind === "melee" ? 9 : Infinity;
   const base = attack.level + location.penalty + rangeModifier + maneuverModifier;
-  const skill = Math.min(cap, base + combatOption.skill);
-  const criticalSkill = option === "telegraphic" ? Math.min(cap, base) : skill;
+  const skill = Math.min(cap, base + (effects.skillModifier ?? 0));
+  const criticalSkill = Math.min(cap, base + (effects.criticalSkillModifier ?? 0));
   const criticalLimit = criticalSkill >= 16 ? 6 : criticalSkill >= 15 ? 5 : 4;
   return {
     skill, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
-    defenseBonus: combatOption.defense, rangeModifier, maneuverModifier, cap
+    defenseBonus: effects.defenseBonus ?? 0, rangeModifier, maneuverModifier, cap
   };
 }
