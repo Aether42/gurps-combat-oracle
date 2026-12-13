@@ -61,33 +61,36 @@ export function getHitLocations(actor) {
 
 export function getMoveAllowance(actor, maneuver, currentMove) {
   const system = actor.system ?? {};
-  const step = () => number(actor._getStep?.()) ?? (number(system.basicmove?.value) === null
-    ? null : Math.max(1, Math.ceil(Number(system.basicmove.value) / 10)));
-  const liveMove = number(actor.getCurrentMove?.()) ?? number(system.currentmove);
-  const moveOverride = system.moveoverride?.maneuver;
+  const basicMove = number(system.basicmove?.value);
+  const step = maneuver === "attack" && basicMove !== null
+    ? (number(actor._getStep?.()) ?? Math.max(1, Math.ceil(basicMove / 10))) : null;
+  if (maneuver === "attack" && step === null) return null;
   const postureOverride = system.moveoverride?.posture;
 
-  // Game Aid currentmove can already be capped by the currently applied maneuver. Use its
-  // own movement calculation and posture adjustment when previewing a different maneuver.
+  // The Game Aid puts the active movement mode's base in the unencumbered row. Its
+  // currentmove columns may already include the live maneuver and posture limits.
   const encumbrance = system.encumbrance ?? {};
-  const encumbranceLevel = number(Object.values(encumbrance).find(row => row?.current)?.level);
-  const basic = number(encumbrance["00000"]?.move);
-  let full = liveMove;
-  const canRecompute = currentMove && basic !== null && encumbranceLevel !== null;
-  if (canRecompute) {
-    full = Math.max(1, currentMove(basic, encumbranceLevel, {
+  const [levelKey, activeRow] = Object.entries(encumbrance).find(([, row]) => row?.current) ?? [];
+  const level = number(activeRow?.level) ?? number(levelKey);
+  const base = number(encumbrance["00000"]?.move) ?? number(actor.getCurrentMoveMode?.()?.basic) ?? basicMove;
+  let full = null;
+  if (currentMove && base !== null && Number.isInteger(level) && level >= 0 && level <= 4) {
+    full = Math.max(1, currentMove(base, level, {
       reeling: Boolean(system.conditions?.reeling),
       exhausted: Boolean(system.conditions?.exhausted)
     }));
-  } else if (moveOverride && moveOverride !== "full") {
-    full = null;
+  } else if (!postureOverride) {
+    const liveManeuver = system.conditions?.maneuver;
+    const liveLimit = system.moveoverride?.maneuver ?? (liveManeuver
+      ? globalThis.GURPS?.Maneuvers?.getManeuver?.(liveManeuver)?.flags?.gurps?.move : null);
+    const liveMove = number(actor.getCurrentMove?.()) ?? number(system.currentmove);
+    if ((!liveLimit || liveLimit === "full") && liveMove > 0) full = liveMove;
   }
-  if (full === null) return maneuver === "attack" && !postureOverride ? step() : null;
+  if (full === null) return postureOverride ? null : step;
   const posture = actor._getMoveAdjustedForPosture?.(full);
   const postureLimit = number(posture?.move);
   if (postureOverride && postureLimit === null) return null;
-  const allowance = maneuver === "attack" ? step() : full;
-  return allowance === null ? null : Math.min(allowance, postureLimit ?? Infinity);
+  return Math.min(step ?? full, postureLimit ?? full);
 }
 
 export function rangePenalty(yards) {

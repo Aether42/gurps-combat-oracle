@@ -37,7 +37,7 @@ export function nativeWaypoints(route, gridless) {
   return route.points.map(point => ({ ...point, snapped: !gridless, explicit: true }));
 }
 
-export function assessRoute(token, grid, route, { allowance, factor, onTurn, preview }) {
+export function assessRoute(token, grid, route, { allowance, factor, countSpent, preview }) {
   const document = token.document;
   const waypoints = nativeWaypoints(route, grid.isGridless);
   const current = position(document);
@@ -69,10 +69,11 @@ export function assessRoute(token, grid, route, { allowance, factor, onTurn, pre
   if (cost === null) return { ...result, reason: "The path has an impassable segment." };
   if (cost <= EPSILON) return { ...result, reason: "Choose a waypoint outside the token’s current position." };
   if (factor === null || allowance === null) return { ...result, cost, reason: "Move allowance is unavailable for this scene." };
-  const spent = onTurn ? (document.movementHistory ?? []).reduce((sum, point) => sum + (number(point.cost) ?? 0), 0) : 0;
+  const spent = countSpent ? (document.movementHistory ?? []).reduce((sum, point) => sum + (number(point.cost) ?? 0), 0) : 0;
   const remaining = Math.max(0, allowance - spent * factor);
   if (cost * factor > remaining + EPSILON) {
-    return { ...result, cost, remaining, reason: "The path exceeds the remaining Move for this maneuver." };
+    return { ...result, cost, remaining, overBudget: true,
+      reason: countSpent ? "The path exceeds your remaining Move this turn." : "The path exceeds the draft Move allowance." };
   }
   return { ...result, cost, remaining, line: steps.map(waypoint => document.getCenterPoint(waypoint)) };
 }

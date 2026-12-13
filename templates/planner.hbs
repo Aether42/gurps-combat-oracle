@@ -7,26 +7,7 @@
       <div><h2>{{actorName}}</h2><span class="gco-muted">Current maneuver · {{current}}</span></div>
     </header>
 
-    <div class="gco-segments" role="group" aria-label="Planner view">
-      <button type="button" data-action="view" data-view="basic" aria-pressed="{{#if advanced}}false{{else}}true{{/if}}">Basic</button>
-      <button type="button" data-action="view" data-view="advanced" aria-pressed="{{#if advanced}}true{{else}}false{{/if}}">Advanced</button>
-    </div>
-
-    {{#if advanced}}
-      <div class="gco-fields">
-        <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
-          {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
-        </select></label>
-        <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
-          <option value="">{{#if attacks}}Choose a sheet attack{{else}}No sheet attacks{{/if}}</option>
-          {{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
-        </select></label>
-        <label>Hit location <select name="location" {{#unless editing}}disabled{{/unless}}>
-          {{#if locationMissing}}<option value="" selected disabled>Choose a hit location</option>{{/if}}
-          {{#each locations}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
-        </select></label>
-      </div>
-    {{else}}
+    {{#unless advanced}}
       <div class="gco-intent"><span class="gco-muted">Intent</span><strong>Close in and attack</strong></div>
       <div class="gco-comparison" role="group" aria-label="Draft maneuver">
         {{#each maneuvers}}
@@ -39,7 +20,25 @@
           </button>
         {{/each}}
       </div>
-    {{/if}}
+    {{/unless}}
+
+    <div class="gco-fields">
+      {{#if advanced}}
+        <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
+          {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+      {{/if}}
+      <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
+        <option value="">{{#if attacks}}Choose a sheet attack{{else}}No sheet attacks{{/if}}</option>
+        {{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+      </select></label>
+      {{#if target}}
+        <label>Hit location <select name="location" {{#unless editing}}disabled{{/unless}}>
+          {{#if locationMissing}}<option value="" selected disabled>Choose a hit location</option>{{/if}}
+          {{#each locations}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+      {{/if}}
+    </div>
 
     <section class="gco-target-box" aria-label="Draft target">
       <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if picker}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
@@ -81,7 +80,11 @@
       {{#if plotting}}<p class="gco-muted">Click to add a waypoint, or drag the token preview and release on the map. Press Escape to finish plotting.</p>{{/if}}
       {{#if hasRoute}}
         <p>{{waypoints}} {{#if (eq waypoints 1)}}waypoint{{else}}waypoints{{/if}}{{#if selected.queuedCost}} · {{selected.queuedCost}} movement cost{{/if}}</p>
+        {{#if selected.queuedBudget}}<p class="gco-muted">{{selected.label}} · {{selected.queuedBudget}} {{#if selected.countSpent}}remaining this turn{{else}}draft allowance{{/if}}</p>{{/if}}
         {{#if selected.queued.reason}}<p class="gco-missing" role="status">{{selected.queued.reason}}</p>{{/if}}
+        {{#if pathAlternative}}
+          <div><button type="button" data-action="maneuver" data-id="{{pathAlternative.id}}">Draft {{pathAlternative.label}} · {{pathAlternative.queuedBudget}} available</button></div>
+        {{/if}}
         {{#if selected.queuedRange}}<p class="gco-muted">{{target.distanceText}} now · {{selected.queuedRange}} from queued endpoint</p>{{/if}}
         <div class="gco-queue-edit">
           <button type="button" class="gco-link" data-action="undo" {{#unless editing}}disabled{{/unless}}>Undo waypoint</button>

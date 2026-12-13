@@ -5,6 +5,7 @@ import { assessRoute, position, samePosition, waypointAt } from "./movement.mjs"
 import { MapRoute } from "./map-route.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+const PLANNER_ICON = "fa-solid fa-swords";
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 let currentMove;
 let sceneYardFactor;
@@ -38,7 +39,7 @@ function draftAttack(model, attacks = getAttacks(model.token.actor)) {
 function forecast(model, attack, location, maneuver, measured) {
   const { token, target, factor } = model;
   const weapon = weaponRange(attack);
-  if (!attack) return { reason: "Choose a sheet attack in Advanced." };
+  if (!attack) return { reason: "Choose a sheet attack." };
   if (!target) return { reason: "Choose a target to check reach or range." };
   if (measured == null || factor === null || !samePlane(token, target.token)) {
     return { reason: "Reach or range is unavailable for this scene position." };
@@ -51,10 +52,11 @@ function forecast(model, attack, location, maneuver, measured) {
   return roll ? { roll } : { reason: "The sheet needs a skill, hit location penalty, and applicable attack modifiers." };
 }
 
-function planOption(maneuver, model, attack, location, onTurn, moved) {
+function planOption(maneuver, model, attack, location, activeManeuver, moved) {
   const { token, target, draft, grid, units, factor } = model;
   const allowance = getMoveAllowance(token.actor, maneuver.id, currentMove);
-  const queued = draft.route ? assessRoute(token, grid, draft.route, { allowance, factor, onTurn, preview: true }) : null;
+  const countSpent = maneuver.id === activeManeuver;
+  const queued = draft.route ? assessRoute(token, grid, draft.route, { allowance, factor, countSpent, preview: true }) : null;
   const canForecastEndpoint = queued && !queued.reason && target;
   const route = !queued && !moved && target && factor !== null
     ? approach({ grid, token, target: target.token, allowance, weapon: weaponRange(attack), toYards: value => value * factor }) : null;
@@ -62,13 +64,14 @@ function planOption(maneuver, model, attack, location, onTurn, moved) {
     : (route?.remaining ?? target?.distance);
   const { roll, reason } = forecast(model, attack, location, maneuver.id, measured);
   return {
-    ...maneuver, route, queued, canForecastEndpoint, reason, skill: roll?.skill, probability: roll ? percent.format(roll.chance) : null,
+    ...maneuver, route, queued, canForecastEndpoint, countSpent, reason, skill: roll?.skill, probability: roll ? percent.format(roll.chance) : null,
     movement: allowance === null ? "Move unavailable" : maneuver.id === "attack"
       ? `Step up to ${formatDistance(allowance)}` : `Move up to ${formatDistance(allowance)}`,
     summary: roll ? `ES ${roll.skill} · ${percent.format(roll.chance)}` : reason,
     routeDistance: route ? formatDistance(route.moved, units) : null,
     routeRemaining: route ? formatDistance(route.remaining, units) : null,
     queuedCost: queued?.cost == null ? null : formatDistance(queued.cost, units),
+    queuedBudget: queued?.remaining == null ? null : formatDistance(queued.remaining),
     queuedRange: canForecastEndpoint ? formatDistance(measured, units) : null
   };
 }
@@ -77,10 +80,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
     id: MODULE_ID,
     classes: ["gco-window"],
-    window: { title: "GURPS Combat Oracle", icon: "fa-solid fa-compass", resizable: true },
+    window: { title: "GURPS Combat Oracle", icon: PLANNER_ICON, resizable: true },
     position: { width: 448, height: "auto" },
     actions: {
-      view: TurnPlanner.#setView,
+      toggleView: TurnPlanner.#toggleView,
       maneuver: TurnPlanner.#setManeuver,
       picker: TurnPlanner.#togglePicker,
       filter: TurnPlanner.#setFilter,
@@ -128,7 +131,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #selection() {
     const combat = game.combats?.active;
-    if (!canvas.ready || !combat) return { emptyMessage: "Open a scene with an active combat encounter." };
+    if (!globalThis.canvas?.ready || !combat) return { emptyMessage: "Open a scene with an active combat encounter." };
     const entries = combat.combatants.contents.flatMap(combatant => {
       const token = combatant.token?.object;
       if (!token?.isOwner || !token.actor?.isOwner || token.document.parent !== canvas.scene) return [];
@@ -157,6 +160,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #onTurn(model) {
     return model.combat.started && model.combat.combatant?.id === model.combatant.id;
+  }
+
+  #confirmedManeuver(model) {
+    const applied = this.#applied.get(model.key);
+    return applied && applied.turn === model.turn && this.#onTurn(model) ? applied.maneuver : null;
   }
 
   #canExecute(model) {
@@ -202,21 +210,24 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const locations = getHitLocations(target?.token.actor);
     const location = locations.find(entry => entry.id === draft.locationId);
     const onTurn = this.#onTurn(model);
+    const activeManeuver = this.#confirmedManeuver(model);
+    const confirmed = Boolean(activeManeuver);
+    const maneuverEditing = !this.#busy && !confirmed;
     const movement = this.#movement.get(key);
     const moved = movement?.turn === turn;
     const options = choices(MANEUVERS, draft.maneuver)
-      .map(maneuver => planOption(maneuver, model, attack, location, onTurn, moved));
+      .map(maneuver => planOption(maneuver, model, attack, location, activeManeuver, moved));
     const selected = options.find(option => option.selected);
+    const pathAlternative = maneuverEditing && selected.queued?.overBudget
+      ? options.find(option => !option.selected && option.queued && !option.queued.reason) : null;
     const canUse = this.#available(model);
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
-    const applied = this.#applied.get(key);
-    const confirmed = applied?.turn === turn;
     const canExecute = this.#canExecute(model);
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance);
     const rollReason = this.#rollReason(model, attack, actual);
     let status = this.#drafts.status(key);
     if (this.#busy) status = this.#busy;
-    else if (confirmed && token.actor.system.conditions.maneuver !== applied.maneuver) status = "Restore the confirmed maneuver in the Game Aid";
+    else if (confirmed && token.actor.system.conditions.maneuver !== activeManeuver) status = "Restore the confirmed maneuver in the Game Aid";
     else if (moved) status = movement.message;
     else if (confirmed) status = "Maneuver confirmed for this turn";
     else if (!combat.started) status = "Waiting for combat to start";
@@ -228,9 +239,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return {
       key, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
       current: maneuverLabel(token.actor.system?.conditions?.maneuver),
-      maneuvers: options, selected, attack, attacks: choices(attackEntries, attack?.id),
+      maneuvers: options, selected, pathAlternative, attack, attacks: choices(attackEntries, attack?.id),
       locations: choices(locations, location?.id), locationMissing: !location,
-      target, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing: !this.#busy && !confirmed,
+      target, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing,
       filters: choices(FILTERS.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), draft.filter),
       targets: targets.filter(entry => draft.filter === "all" || entry.filter === draft.filter)
         .map(entry => ({ ...entry, selected: entry.id === target?.id })),
@@ -242,6 +253,27 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       executionHint: confirmed ? (rollReason || "Roll attack selects the draft target from the token’s current position.")
         : "Confirm the maneuver on your turn to move or roll."
     };
+  }
+
+  async _renderFrame(options) {
+    const frame = await super._renderFrame(options);
+    const header = frame.querySelector(".window-header");
+    const anchor = header?.querySelector('[data-action="toggleControls"]')
+      ?? header?.querySelector('[data-action="close"]');
+    if (!anchor) return frame;
+
+    const button = frame.ownerDocument.createElement("button");
+    button.type = "button";
+    button.className = "header-control gco-view-switch";
+    button.dataset.action = "toggleView";
+    button.setAttribute("role", "switch");
+    button.setAttribute("aria-label", "Advanced view");
+    button.setAttribute("aria-checked", String(this.#advanced));
+    button.innerHTML = '<span class="gco-view-track" aria-hidden="true"></span>'
+      + '<span class="gco-view-basic" aria-hidden="true">Basic</span>'
+      + '<span class="gco-view-advanced" aria-hidden="true">Advanced</span>';
+    anchor.before(button);
+    return frame;
   }
 
   _onRender(context, options) {
@@ -265,8 +297,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return super._onClose(options);
   }
 
-  static #setView(_event, button) {
-    this.#advanced = button.dataset.view === "advanced";
+  static #toggleView(_event, button) {
+    this.#advanced = !this.#advanced;
+    button.setAttribute("aria-checked", String(this.#advanced));
     void this.render();
   }
 
@@ -395,9 +428,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (draftRoute) {
       const { token, grid, draft, factor } = model;
       const allowance = getMoveAllowance(token.actor, draft.maneuver, currentMove);
+      const countSpent = draft.maneuver === this.#confirmedManeuver(model);
       const start = center(token);
       const route = draftRoute.points.length
-        ? assessRoute(token, grid, draftRoute, { allowance, factor, onTurn: this.#onTurn(model), preview: true })
+        ? assessRoute(token, grid, draftRoute, { allowance, factor, countSpent, preview: true })
         : { centers: [start], endpoint: start };
       this.#dragPreview = { route, token };
     }
@@ -427,7 +461,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const before = position(document);
     const previousMoveId = document.movementHistory?.at(-1)?.movementId;
     const allowance = getMoveAllowance(token.actor, draft.maneuver, currentMove);
-    const check = assessRoute(token, grid, draft.route, { allowance, factor, onTurn: true, preview: false });
+    const check = assessRoute(token, grid, draft.route, { allowance, factor, countSpent: true, preview: false });
     if (check.reason) {
       ui.notifications?.warn(check.reason);
       return;
@@ -504,17 +538,31 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 }
 
+function openPlanner() {
+  if (!game.ready) return;
+  planner ??= new TurnPlanner();
+  return planner.render({ force: true, focus: true });
+}
+
 Hooks.once("init", () => {
   if (game.system.id !== "gurps") return;
+  game.keybindings.register(MODULE_ID, "togglePlanner", {
+    name: "Toggle Turn Planner",
+    hint: "Open or close the GURPS Combat Oracle Turn Planner.",
+    editable: [{ key: "KeyO" }],
+    repeat: false,
+    onDown: () => {
+      if (!game.ready) return false;
+      if (planner?.rendered || planner?.state === ApplicationV2.RENDER_STATES.RENDERING) void planner.close();
+      else void openPlanner();
+      return true;
+    }
+  });
   Hooks.on("getSceneControlButtons", controls => {
     if (!controls.tokens?.tools) return;
     controls.tokens.tools[MODULE_ID] = {
-      name: MODULE_ID, title: "GURPS Combat Oracle", icon: "fa-solid fa-compass", order: 90, button: true,
-      onChange: () => {
-        if (!game.ready) return;
-        planner ??= new TurnPlanner();
-        return planner.render({ force: true, focus: true });
-      }
+      name: MODULE_ID, title: "GURPS Combat Oracle", icon: PLANNER_ICON, order: 90, button: true,
+      onChange: openPlanner
     };
   });
   Hooks.on("controlToken", (token, controlled) => planner?.refresh(token, controlled));

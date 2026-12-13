@@ -43,6 +43,40 @@ test("draft movement is independent of the currently applied maneuver cap", () =
   assert.equal(getMoveAllowance(actor, "move_and_attack"), null);
 });
 
+test("Do Nothing can show zero on the sheet while the draft allows a Step or full Move", () => {
+  const actor = {
+    system: { currentmove: 0, basicmove: { value: 7 }, moveoverride: { maneuver: "none" },
+      conditions: { maneuver: "do_nothing" }, encumbrance: { "00000": { move: 7, currentmove: 0, current: true } } },
+    _getStep: () => 1,
+    _getMoveAdjustedForPosture: move => ({ move })
+  };
+  const priorSystem = structuredClone(actor.system);
+  const unencumberedMove = (base, level) => {
+    assert.equal(level, 0);
+    return base;
+  };
+  assert.equal(getMoveAllowance(actor, "attack", unencumberedMove), 1);
+  assert.equal(getMoveAllowance(actor, "move_and_attack", unencumberedMove), 7);
+  assert.deepEqual(actor.system, priorSystem);
+});
+
+test("the active Move mode can supply the base and posture limits the result once", () => {
+  const actor = {
+    system: { currentmove: 0, basicmove: { value: 5 }, moveoverride: { maneuver: "none", posture: "half" },
+      encumbrance: { "00001": { level: 1, current: true } } },
+    getCurrentMoveMode: () => ({ basic: 10 }),
+    _getMoveAdjustedForPosture: move => ({ move: Math.floor(move / 2) })
+  };
+  const movement = (base, level) => {
+    assert.equal(base, 10);
+    assert.equal(level, 1);
+    return 8;
+  };
+  assert.equal(getMoveAllowance(actor, "move_and_attack", movement), 4);
+  assert.equal(getMoveAllowance(actor, "attack", movement), 1);
+  assert.equal(getMoveAllowance(actor, "move_and_attack"), null);
+});
+
 function token(id, x, overrides = {}) {
   return { id, name: id, visible: true, isOwner: true, actor: { isOwner: true },
     document: { getCenterPoint: () => ({ x, y: 0 }), elevation: 0, texture: {}, ...overrides } };

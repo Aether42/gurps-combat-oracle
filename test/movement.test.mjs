@@ -6,7 +6,7 @@ import { Drafts } from "../scripts/state.mjs";
 const origin = { x: 200, y: 300, elevation: 0, level: null };
 const grid = { isGridless: false };
 const route = { origin, points: [{ x: 300, y: 300 }] };
-const settings = { allowance: 1, factor: 1, onTurn: true, preview: false };
+const settings = { allowance: 1, factor: 1, countSpent: true, preview: false };
 
 function tokenFixture({ canPass = true, cost = 1 } = {}) {
   const document = {
@@ -64,7 +64,22 @@ test("terrain and already spent Move are charged against the allowance", () => {
   const token = tokenFixture();
   token.document.movementHistory = [{ cost: 0 }, { cost: 1 }];
   assert.match(assessRoute(token, grid, route, settings).reason, /remaining Move/);
-  assert.equal(assessRoute(token, grid, route, { ...settings, onTurn: false }).reason, "");
+  assert.equal(assessRoute(token, grid, route, { ...settings, countSpent: false }).reason, "");
+});
+
+test("a four-yard path identifies the draft allowance and excludes movement spent on the live turn", () => {
+  const token = tokenFixture({ cost: 4 });
+  token.document.movementHistory = [{ cost: 4 }];
+  const attack = assessRoute(token, grid, route, { ...settings, countSpent: false });
+  const movingAttack = assessRoute(token, grid, route, { ...settings, allowance: 7, countSpent: false });
+  const confirmed = assessRoute(token, grid, route, { ...settings, allowance: 7 });
+  assert.equal(attack.overBudget, true);
+  assert.equal(attack.remaining, 1);
+  assert.match(attack.reason, /draft Move allowance/);
+  assert.equal(movingAttack.remaining, 7);
+  assert.equal(movingAttack.reason, "");
+  assert.equal(confirmed.remaining, 3);
+  assert.equal(confirmed.overBudget, true);
 });
 
 test("movement and scene changes invalidate the saved route before playback", () => {
