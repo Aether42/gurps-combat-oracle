@@ -81,7 +81,7 @@ export function sheetDamage(attack, actor, gurps = globalThis.GURPS) {
   };
 }
 
-export function damagePreview(profile, { dr, threshold, halfDamage, woundingMultiplier }) {
+export function damagePreview(profile, { dr, halfDamage, woundingMultiplier }) {
   const { armorDivisor, count, flat, multiplier, minimum } = profile;
   let effectiveDR = null;
   if (dr !== null) {
@@ -100,7 +100,6 @@ export function damagePreview(profile, { dr, threshold, halfDamage, woundingMult
   let totalDamage = 0;
   let totalPenetration = 0;
   let totalInjury = 0;
-  let reachedThreshold = 0;
   counts.forEach((frequency, total) => {
     const rolled = Math.max(minimum, total + flat) * multiplier;
     totalDamage += rolled * frequency;
@@ -108,7 +107,6 @@ export function damagePreview(profile, { dr, threshold, halfDamage, woundingMult
     const damage = halfDamage ? Math.floor(rolled / 2) : rolled;
     const penetrating = Math.max(0, damage - effectiveDR);
     totalPenetration += penetrating * frequency;
-    if (penetrating >= threshold) reachedThreshold += frequency;
     if (canEstimateInjury && penetrating > 0) {
       totalInjury += Math.max(1, Math.floor(penetrating * woundingMultiplier)) * frequency;
     }
@@ -117,7 +115,6 @@ export function damagePreview(profile, { dr, threshold, halfDamage, woundingMult
   return {
     effectiveDR, averageDamage: totalDamage / outcomes,
     averagePenetration: effectiveDR === null ? null : totalPenetration / outcomes,
-    chance: effectiveDR === null ? null : Math.min(1, reachedThreshold / outcomes),
     averageInjury: canEstimateInjury ? totalInjury / outcomes : null
   };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { damagePreview, hitChance, locationDR, sheetDamage, sheetDefenses } from "../scripts/attack-comparison.mjs";
-import { attackChance, attackOptionEffects, attackRollPreview, defaultTargetFilter, getAttacks, getMoveAllowance,
+import { attackChance, attackOptionEffects, attackRollPreview, defaultTargetFilter, getAttacks, getManeuvers, getMoveAllowance,
   readAttackChoices } from "../scripts/gurps.mjs";
 import { approach, sceneTargetRows, weaponRange } from "../scripts/scene.mjs";
 import { Drafts, actingCombatant, canUsePlan } from "../scripts/state.mjs";
@@ -123,7 +123,7 @@ test("location DR distinguishes known zero, damage-type overrides, and an unreso
   assert.equal(locationDR(actor, "Neck", "cut"), null);
 });
 
-test("a normal hit uses sheet dice, armor divisor, half damage, and a penetrating threshold", () => {
+test("a normal hit uses sheet dice, armor divisor, and half damage", () => {
   const actor = { system: { swing: "1d-1" } };
   const gurps = { parselink: () => ({ action: { type: "deriveddamage", derivedformula: "sw",
     formula: "+3(2)", damagetype: "cut" } }), DamageTables: { woundModifiers: { cut: { multiplier: 1.5 } } } };
@@ -132,14 +132,12 @@ test("a normal hit uses sheet dice, armor divisor, half damage, and a penetratin
   assert.equal(woundingMultiplier, 1.5);
   assert.equal(injuryUnit, "HP");
   assert.deepEqual(profile, { count: 1, flat: 2, armorDivisor: 2, minimum: 1, multiplier: 1 });
-  const ordinary = damagePreview(profile, { dr: 6, threshold: 2, halfDamage: false, woundingMultiplier });
-  assert.equal(ordinary.chance, 4 / 6);
+  const ordinary = damagePreview(profile, { dr: 6, halfDamage: false, woundingMultiplier });
   assert.equal(ordinary.effectiveDR, 3);
   assert.equal(ordinary.averageDamage, 5.5);
   assert.equal(ordinary.averagePenetration, 2.5);
   assert.equal(ordinary.averageInjury, 3.5);
-  const half = damagePreview(profile, { dr: 6, threshold: 1, halfDamage: true, woundingMultiplier });
-  assert.equal(half.chance, 1 / 6);
+  const half = damagePreview(profile, { dr: 6, halfDamage: true, woundingMultiplier });
   assert.equal(half.averagePenetration, 1 / 6);
   assert.equal(half.averageInjury, 1 / 6);
   assert.equal(weaponRange({ kind: "ranged", range: "10/50" }).halfDamage, 10);
@@ -150,16 +148,16 @@ test("a normal hit uses sheet dice, armor divisor, half damage, and a penetratin
 
 test("damage averages subtract armor and round injury for each roll before averaging", () => {
   const profile = { count: 1, flat: 2, armorDivisor: 1, minimum: 1, multiplier: 1 };
-  const cutting = damagePreview(profile, { dr: 4, threshold: 1, woundingMultiplier: 1.5 });
+  const cutting = damagePreview(profile, { dr: 4, woundingMultiplier: 1.5 });
   assert.equal(cutting.averageDamage, 5.5);
   assert.ok(Math.abs(cutting.averagePenetration - 10 / 6) < 1e-9);
   assert.ok(Math.abs(cutting.averageInjury - 14 / 6) < 1e-9);
-  const stopped = damagePreview(profile, { dr: 8, threshold: 1, woundingMultiplier: 0.5 });
+  const stopped = damagePreview(profile, { dr: 8, woundingMultiplier: 0.5 });
   assert.equal(stopped.averagePenetration, 0);
   assert.equal(stopped.averageInjury, 0);
-  const piercing = damagePreview({ ...profile, count: 0, flat: 5 }, { dr: 4, threshold: 1, woundingMultiplier: 0.5 });
+  const piercing = damagePreview({ ...profile, count: 0, flat: 5 }, { dr: 4, woundingMultiplier: 0.5 });
   assert.equal(piercing.averageInjury, 1);
-  const unknown = damagePreview(profile, { dr: null, threshold: 1, woundingMultiplier: 1.5 });
+  const unknown = damagePreview(profile, { dr: null, woundingMultiplier: 1.5 });
   assert.equal(unknown.averageDamage, 5.5);
   assert.equal(unknown.averagePenetration, null);
   assert.equal(unknown.averageInjury, null);
@@ -172,6 +170,23 @@ test("Move and Attack caps melee skill and applies ranged Bulk without the melee
   const melee = { level: 14, kind: "melee" };
   assert.equal(attackRollPreview(melee, torso, "move_and_attack", 0).skill, 9);
   assert.equal(attackRollPreview(melee, { penalty: -3 }, "move_and_attack", 0).skill, 7);
+});
+
+test("the planner uses the Game Aid’s pickable registry and applies its movement and attack differences", () => {
+  const record = (label, move) => ({ label, flags: { gurps: { move } } });
+  const enabled = { concentrate: record("Concentrate", "step"), wait: record("Wait", "none"),
+    aoa_determined: record("All-Out Attack (Determined)", "half") };
+  const registry = { getAllInPlayData: () => enabled,
+    getAll: () => ({ ...enabled, committed_aim: record("Committed Aim", "two-steps") }) };
+  const options = getManeuvers(registry, label => label);
+  assert.deepEqual(options.map(entry => entry.id), Object.keys(enabled));
+  const actor = { system: { basicmove: { value: 7 }, encumbrance: { "00000": { move: 7, level: 0, current: true } } } };
+  const allowance = option => getMoveAllowance(actor, option.id, base => base, option.move);
+  assert.deepEqual(options.map(allowance), [1, 0, 3]);
+  const melee = { kind: "melee", level: 14 };
+  const torso = { penalty: 0 };
+  assert.equal(attackRollPreview(melee, torso, "concentrate", 0), null);
+  assert.equal(attackRollPreview(melee, torso, "aoa_determined", 0).skill, 18);
 });
 
 test("sheet attack data prefers the prepared level and retains mode identity", () => {
@@ -281,7 +296,7 @@ test("a pin keeps its attack, location, maneuver and option across draft edits a
   const values = new Map();
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   try {
-    values.set("legacy", JSON.stringify({ attackId: "melee.00000" }));
+    values.set("legacy", JSON.stringify({ attackId: "melee.00000", damageThreshold: 3 }));
     values.set("legacy-defense", JSON.stringify({ defenseScore: 0 }));
     const drafts = new Drafts();
     assert.equal(drafts.get("legacy").pinned, null);
@@ -297,13 +312,13 @@ test("a pin keeps its attack, location, maneuver and option across draft edits a
       attackChoices: readAttackChoices({ options: ["rapid", "mighty"], rapidCount: 4, mastery: "half" }) };
     drafts.update("legacy", { pinned: pin });
     drafts.update("legacy", { attackId: "melee.00001", locationId: "Face", attackChoices: readAttackChoices(null, "telegraphic"),
-      defenseScore: 0, defenseType: "manual", damageThreshold: 3 });
+      defenseScore: 0, defenseType: "manual" });
     const reloaded = new Drafts();
     assert.deepEqual(reloaded.get("legacy").pinned, pin);
     assert.deepEqual(reloaded.get("legacy").attackChoices.options, ["telegraphic"]);
     assert.equal(reloaded.get("legacy").defenseScore, 0);
     assert.equal(reloaded.get("legacy").defenseType, "manual");
-    assert.equal(reloaded.get("legacy").damageThreshold, 3);
+    assert.equal(Object.hasOwn(reloaded.get("legacy"), "damageThreshold"), false);
     assert.equal(reloaded.get("another combatant").pinned, null);
     assert.equal(reloaded.get("another combatant").defenseType, "none");
     reloaded.update("legacy", { defenseType: "block" });

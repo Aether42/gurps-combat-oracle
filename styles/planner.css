@@ -72,6 +72,22 @@
 .gco-character { display: flex; align-items: center; gap: 11px; }
 .gco-character img, .gco-targets img { border: 1px solid #8b6a48; border-radius: 50%; object-fit: cover; background: var(--gco-panel); }
 .gco-character h2 { margin-bottom: 4px; overflow-wrap: anywhere; }
+.gco-character > div { flex: 1; min-width: 0; }
+.gco-character .gco-readiness-button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.gco-readiness-mark {
+  flex: 0 0 14px;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 50%;
+  background: #ee797d;
+  color: #201616;
+  font: 700 11px/1 sans-serif;
+}
+.gco-readiness-mark::before { content: "−"; }
+.gco-readiness-mark[data-ready="true"] { background: #73d69c; color: #13241a; }
+.gco-readiness-mark[data-ready="true"]::before { content: "✓"; }
 .gco-planner :is(button, select, input[type="number"]) {
   background: var(--gco-panel);
   border: 1px solid var(--gco-edge);
@@ -120,7 +136,7 @@
 .gco-rule-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .gco-reference-list { list-style: none; padding: 0; }
 .gco-reference-list button { text-align: start; }
-.gco-combat-rule-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.gco-planner a.gco-rule-term { color: var(--gco-accent); text-decoration: underline; text-underline-offset: 2px; }
 .gco-target-toggle strong { flex: 1; overflow-wrap: anywhere; }
 .gco-target-caption, .gco-distance { color: var(--gco-muted); white-space: nowrap; }
 .gco-missing { color: var(--gco-accent); }

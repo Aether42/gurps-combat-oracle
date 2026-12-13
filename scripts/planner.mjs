@@ -1,12 +1,14 @@
-import { ATTACK_OPTIONS, MANEUVERS, RAPID_MASTERY, attackOptionEffects, attackOptionsReason, attackRollPreview,
-  getAttacks, getHitLocations, getMoveAllowance, getSpells, maneuverLabel, number, rangePenalty, readAttackChoices } from "./gurps.mjs";
+import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionsReason, attackRollPreview,
+  getAttacks, getHitLocations, getManeuvers, getMoveAllowance, getSpells, isAttackManeuver, maneuverLabel, number,
+  rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
 import { DEFENSE_OPTIONS, damagePreview, hitChance, locationDR, sheetDamage, sheetDefenses } from "./attack-comparison.mjs";
 import { approach, center, distance, drawApproach, formatDistance, samePlane, sceneTargetRows, weaponRange } from "./scene.mjs";
 import { Drafts, FILTERS, MODULE_ID, actingCombatant, canUsePlan } from "./state.mjs";
 import { assessRoute, position, samePosition, waypointAt } from "./movement.mjs";
 import { MapRoute } from "./map-route.mjs";
 import { TargetHighlight } from "./target-highlight.mjs";
-import { GRL_ID, lookupRules, openRulePDF, pdfReference, searchGRL } from "./rules-lookup.mjs";
+import { GRL_ENABLED, GRL_ID, grlEnabled, lookupRuleTerms, openRulePDF, pdfReference, searchGRL } from "./rules-lookup.mjs";
+import { canSetReadiness, isReady, renderTrackerReadiness, setReadiness } from "./readiness.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const PLANNER_ICON = "fa-solid fa-swords";
@@ -33,10 +35,6 @@ function choices(options, selected) {
 function dispositionFilters() {
   const { HOSTILE, NEUTRAL, FRIENDLY } = CONST.TOKEN_DISPOSITIONS;
   return new Map([[HOSTILE, "hostile"], [NEUTRAL, "neutral"], [FRIENDLY, "friendly"]]);
-}
-
-function maneuverExists(id) {
-  return Boolean(globalThis.GURPS?.Maneuvers?.get?.(id));
 }
 
 function draftAttack(model, attacks = getAttacks(model.token.actor)) {
@@ -68,10 +66,14 @@ async function whisperPlan(model) {
       else if (route.distance == null) lines.push("Move along the queued path");
       else lines.push(`Move ${yards.format(route.distance * factor)}`);
     }
-    if (target) {
+    if (draft.maneuver === CONCENTRATE) {
+      const spell = getSpells(token.actor).find(entry => entry.id === draft.spellId);
+      if (spell) lines.push(`Concentrate to cast ${spell.label}`);
+    } else if (target && isAttackManeuver(draft.maneuver)) {
       const attack = draftAttack(model);
       lines.push(attack ? `Attack ${target.name} with ${attack.label}` : `Attack ${target.name}`);
     }
+    if (!lines.length) lines.push(maneuverLabel(draft.maneuver));
     const content = lines.map(line => `<p>${foundry.utils.escapeHTML(line)}</p>`).join("");
     const message = await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ token: token.document }),
@@ -87,8 +89,10 @@ async function whisperPlan(model) {
 
 function forecast(model, attack, location, maneuver, measured, effects) {
   const { token, target, factor } = model;
+  const maneuverReason = weaponManeuverReason(maneuver, attack);
   const weapon = weaponRange(attack);
   if (!attack) return { reason: "Choose a sheet attack." };
+  if (maneuverReason) return { reason: maneuverReason };
   if (!target) return { reason: "Choose a target to check reach or range." };
   if (!location) return { reason: "Choose a hit location on this target." };
   if (effects?.reason) return { reason: effects.reason };
@@ -105,11 +109,12 @@ function forecast(model, attack, location, maneuver, measured, effects) {
 
 function planOption(maneuver, model, attack, location, activeManeuver, moved) {
   const { token, target, draft, grid, units, factor } = model;
-  const allowance = getMoveAllowance(token.actor, maneuver.id, currentMove);
+  const allowance = maneuver.unavailable ? null : getMoveAllowance(token.actor, maneuver.id, currentMove, maneuver.move);
+  const attackPlan = isAttackManeuver(maneuver.id);
   const countSpent = maneuver.id === activeManeuver;
   const queued = draft.route ? assessRoute(token, grid, draft.route, { allowance, factor, countSpent, preview: true }) : null;
-  const canForecastEndpoint = queued && !queued.reason && target;
-  const route = !queued && !moved && target && factor !== null
+  const canForecastEndpoint = queued && !queued.reason && attackPlan && target;
+  const route = !queued && !moved && target && factor !== null && allowance > 0 && attackPlan
     ? approach({ grid, token, target: target.token, allowance, weapon: weaponRange(attack), toYards: value => value * factor }) : null;
   const measured = canForecastEndpoint ? distance(grid, queued.endpoint, center(target.token))
     : (route?.remaining ?? target?.distance);
@@ -117,8 +122,8 @@ function planOption(maneuver, model, attack, location, activeManeuver, moved) {
   return {
     ...maneuver, route, queued, canForecastEndpoint, countSpent, measured, reason,
     probability: roll ? percent.format(roll.chance) : null,
-    movement: allowance === null ? "Move unavailable" : maneuver.id === "attack"
-      ? `Step up to ${formatDistance(allowance)}` : `Move up to ${formatDistance(allowance)}`,
+    movement: allowance === null ? "Move unavailable" : allowance === 0 ? "No movement"
+      : `${maneuver.move === "step" || maneuver.move === "two-steps" ? "Step" : "Move"} up to ${formatDistance(allowance)}`,
     summary: roll ? `ES ${roll.skill} · ${percent.format(roll.chance)}` : reason,
     routeDistance: route ? formatDistance(route.moved, units) : null,
     routeRemaining: route ? formatDistance(route.remaining, units) : null,
@@ -128,26 +133,31 @@ function planOption(maneuver, model, attack, location, activeManeuver, moved) {
   };
 }
 
-function comparisonCard(model, { title, attack, location, maneuver, choices, effects, projection, defender, damage, defense }) {
-  const { token, target, units, factor, draft } = model;
+function comparisonCard(model, { title, attack, location, maneuver, choices, effects, projection, defender, damage, defense, term }) {
+  const { token, target, units, factor } = model;
   const { measured, canForecastEndpoint, route } = projection;
-  const { roll, reason } = forecast(model, attack, location, maneuver, measured, effects);
+  const { roll, reason } = projection.unavailable ? { reason: "This maneuver is unavailable in this world." }
+    : forecast(model, attack, location, maneuver, measured, effects);
   const armor = locationDR(defender, location?.id, damage.type);
   const weapon = weaponRange(attack);
   const rangeKnown = measured != null && factor !== null && target && samePlane(token, target.token);
   const halfDamage = weapon?.halfDamage != null && rangeKnown && measured * factor >= weapon.halfDamage;
   const dr = attack?.kind === "melee" || (weapon && rangeKnown) ? armor?.value ?? null : null;
   const mightyBonus = effects.mighty && damage.profile ? Math.max(2, damage.profile.count) : 0;
-  const profile = mightyBonus ? { ...damage.profile, flat: damage.profile.flat + mightyBonus } : damage.profile;
-  const outcome = profile && !effects.reason ? damagePreview(profile, {
-    dr, threshold: draft.damageThreshold, halfDamage, woundingMultiplier: damage.woundingMultiplier
+  const strongBonus = maneuver === "aoa_strong" && damage.profile ? Math.max(2, damage.profile.count) : 0;
+  const bonus = mightyBonus + strongBonus;
+  const profile = bonus ? { ...damage.profile, flat: damage.profile.flat + bonus } : damage.profile;
+  const outcome = profile && !effects.reason && !projection.unavailable && !weaponManeuverReason(maneuver, attack) ? damagePreview(profile, {
+    dr, halfDamage, woundingMultiplier: damage.woundingMultiplier
   }) : null;
   const rangeLabel = canForecastEndpoint ? "Queued endpoint" : route ? "Suggested approach" : "Current position";
   const lands = roll ? hitChance(roll, defense.score) : null;
-  const optionLabel = ATTACK_OPTIONS.filter(entry => choices.options.includes(entry.id)).map(entry => entry.label).join(" + ");
+  const options = ATTACK_OPTIONS.filter(entry => choices.options.includes(entry.id)).map(entry => term(entry.label, "option"));
   return {
-    title, weapon: attack?.label, location: location?.id, optionLabel: optionLabel || "Standard attack",
-    maneuver: maneuverLabel(maneuver), damage: attack?.damage, mightyBonus: !effects.reason && mightyBonus,
+    title, weapon: attack && term(attack.label, "term", attack.originalName, attack.name),
+    location: location && term(location.id, "term"), options,
+    maneuver: term(maneuverLabel(maneuver), "maneuver"), damage: attack?.damage,
+    mightyBonus: outcome && mightyBonus, strongBonus: outcome && strongBonus,
     attacks: !effects.reason && effects.attacks > 1 ? effects.attacks : null, rapidPenalty: effects.rapidPenalty,
     mastery: effects.mastery !== "uncertain" ? effects.mastery : null,
     fpCost: !effects.reason && effects.fpCost ? effects.fpCost : null,
@@ -158,7 +168,6 @@ function comparisonCard(model, { title, attack, location, maneuver, choices, eff
     skill: roll?.skill, attackChance: roll ? percent.format(roll.chance) : null,
     hitChance: lands === null ? null : percent.format(lands),
     defense: roll && Number.isFinite(defense.score) ? `${defense.label} ${defense.score + roll.defenseBonus}` : null,
-    penetration: outcome?.chance == null ? null : percent.format(outcome.chance),
     averageDamage: outcome ? average.format(outcome.averageDamage) : null,
     averagePenetration: outcome?.averagePenetration == null ? null : average.format(outcome.averagePenetration),
     averageInjury: outcome?.averageInjury == null ? null : `${average.format(outcome.averageInjury)} ${damage.injuryUnit}`,
@@ -174,9 +183,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     position: { width: 448, height: "auto" },
     actions: {
       toggleView: TurnPlanner.#toggleView,
+      toggleReadiness: TurnPlanner.#toggleReadiness,
       toggleSpells: TurnPlanner.#toggleSpells,
       toggleComparison: TurnPlanner.#toggleComparison,
-      combatRules: TurnPlanner.#toggleCombatRules,
+      showRule: TurnPlanner.#showRule,
+      toggleRulesLookup: TurnPlanner.#toggleRulesLookup,
       searchRules: TurnPlanner.#searchRules,
       openRulePDF: TurnPlanner.#openRulePDF,
       maneuver: TurnPlanner.#setManeuver,
@@ -204,16 +215,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #drafts = new Drafts();
   #advanced = false;
-  #spellsOpen = false;
+  #spellsOpen = true;
   #comparisonOpen = false;
   #ruleTopic = null;
+  #focusRules = false;
   #pickerKey = null;
   #lastControlledId = null;
   #renderedKey = null;
   #confirmation = null;
   #applied = new Map();
+  #endedTurns = new Map();
   #movement = new Map();
   #busy = null;
+  #readinessPending = new Set();
   #refreshPending = false;
   #plotKey = null;
   #plotMoveHook = null;
@@ -259,10 +273,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #available(model) {
-    return Boolean(model.key && !this.#busy && this.#applied.get(model.key)?.turn !== model.turn
-      && game.combat?.id === model.combat.id
-      && canUsePlan(model.combat, model.combatant, model.token, model.target || model.draft.route,
-        maneuverExists(model.draft.maneuver)));
+    return this.#canAct(model) && this.#applied.get(model.key)?.turn !== model.turn
+      && canUsePlan(model.combat, model.combatant, model.token,
+        !isAttackManeuver(model.draft.maneuver) || model.target || model.draft.route,
+        getManeuvers().some(entry => entry.id === model.draft.maneuver));
   }
 
   #onTurn(model) {
@@ -271,18 +285,21 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #confirmedManeuver(model) {
     const applied = this.#applied.get(model.key);
-    return applied && applied.turn === model.turn && this.#onTurn(model) ? applied.maneuver : null;
+    return applied?.turn === model.turn && this.#onTurn(model) && !this.#ended(model) ? applied.maneuver : null;
+  }
+
+  #ended(model) {
+    return this.#endedTurns.get(model.key) === model.turn;
   }
 
   #canAct(model) {
-    return model.key && !this.#busy && this.#onTurn(model)
+    return model.key && !this.#busy && this.#onTurn(model) && !this.#ended(model)
       && game.combat?.id === model.combat.id && (!game.paused || game.user.isGM);
   }
 
   #canEndTurn(model) {
     const { combat } = model;
-    return this.#canAct(model) && combat.active && typeof combat.nextTurn === "function"
-      && combat.canUserModify(game.user, "update", { round: combat.round, turn: combat.turn });
+    return this.#canAct(model) && combat.active;
   }
 
   #canExecute(model) {
@@ -308,9 +325,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #update(patch, { keepConfirmation = false } = {}) {
-    const { key, turn } = this.#selection();
+    const model = this.#selection();
+    const { key } = model;
     if (!key || key !== this.#renderedKey || this.#busy) return;
-    if (patch.maneuver && this.#applied.get(key)?.turn === turn) return;
+    if (patch.maneuver && this.#confirmedManeuver(model)) return;
     this.#drafts.update(key, patch);
     if (!keepConfirmation) this.#confirmation = null;
     void this.render();
@@ -322,7 +340,21 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#confirmation = null;
       return { emptyMessage: model.emptyMessage };
     }
-    const { combat, token, key, draft, turn, target, targets, grid } = model;
+    const { combat, combatant, token, key, draft, turn, target, targets, grid } = model;
+    const grlActive = grlEnabled();
+    const ruleTerms = new Map();
+    const term = (label, kind, ...aliases) => {
+      const display = { label };
+      if (grlActive && label) {
+        const names = kind === "maneuver" ? [label, label.replace(/\s+\([^)]+\)$/, "")] : [...aliases.filter(Boolean), label];
+        ruleTerms.set(display, { names: [...new Set(names)], kind });
+      }
+      return display;
+    };
+    const maneuvers = getManeuvers();
+    const maneuver = maneuvers.find(entry => entry.id === draft.maneuver)
+      ?? { id: draft.maneuver, label: maneuverLabel(draft.maneuver), unavailable: true };
+    const attackPlan = isAttackManeuver(maneuver.id);
     const attackEntries = getAttacks(token.actor);
     const attack = draftAttack(model, attackEntries);
     const locations = getHitLocations(target?.token.actor);
@@ -333,31 +365,32 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const maneuverEditing = !this.#busy && !confirmed;
     const movement = this.#movement.get(key);
     const moved = movement?.turn === turn;
-    const options = choices(MANEUVERS, draft.maneuver)
-      .map(maneuver => planOption(maneuver, model, attack, location, activeManeuver, moved));
-    const selected = options.find(option => option.selected);
-    const pathAlternative = maneuverEditing && selected.queued?.overBudget
-      ? options.find(option => !option.selected && option.queued && !option.queued.reason) : null;
+    const options = choices(maneuvers, draft.maneuver);
+    if (maneuver.unavailable) options.push({ ...maneuver, selected: true });
+    const basicOptions = options.filter(entry => !entry.unavailable && (entry.id === "attack" || entry.id === "move_and_attack"))
+      .map(entry => planOption(entry, model, attack, location, activeManeuver, moved));
+    const selected = planOption(maneuver, model, attack, location, activeManeuver, moved);
+    const pathAlternative = maneuverEditing && attackPlan && selected.queued?.overBudget
+      ? basicOptions.find(option => !option.selected && option.queued && !option.queued.reason) : null;
     const canUse = this.#available(model);
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
     const canExecute = this.#canExecute(model);
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance);
     const rollReason = this.#rollReason(model, attack, actual);
-    const grlActive = Boolean(game.modules?.get(GRL_ID)?.active);
-    const spells = this.#spellsOpen || draft.spellId ? getSpells(token.actor) : [];
+    const spells = maneuver.id === CONCENTRATE ? getSpells(token.actor) : [];
     const spell = spells.find(entry => entry.id === draft.spellId);
-    const spellPlan = { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id) };
+    const spellPlan = maneuver.id === CONCENTRATE
+      ? { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id) } : null;
     if (spell && this.#spellsOpen) {
-      const names = [spell.originalName, spell.label];
+      spellPlan.term = term(spell.label, "spell", spell.originalName);
       spellPlan.details = spell.details;
       spellPlan.notes = spell.notes;
       spellPlan.sheetReferences = spell.pageReference.split(",").map(label => label.trim())
         .filter(label => label && label !== "*Link").map(label => ({ label, link: pdfReference(label) }));
-      spellPlan.rules = { query: spell.originalName || spell.label, ...await lookupRules(names, "spell") };
     }
     let comparison = null;
     let locationOptions = locations;
-    if (this.#advanced) {
+    if (this.#advanced && attackPlan) {
       const targetActor = target?.token.actor;
       const defender = game.user.isGM || targetActor?.testUserPermission?.(game.user, "OBSERVER") ? targetActor : null;
       const damage = sheetDamage(attack, token.actor);
@@ -373,7 +406,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           const checked = attackChoices.options.includes(option.id);
           const reason = checked ? "" : attackOptionsReason(attack, draft.maneuver,
             { ...attackChoices, options: [...attackChoices.options, option.id] });
-          return { ...option, checked, reason };
+          return { ...option, term: term(option.label, "option"), checked, reason };
         }),
         rapid: attackChoices.options.includes("rapid"), rapidCount: attackChoices.rapidCount,
         extendedRapid: attackChoices.rapidCount > 2,
@@ -391,16 +424,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           score: defenseOption.id === "none" ? null : score ?? undefined
         };
         comparison.cards = [comparisonCard(model, { title: "Draft", attack, location, maneuver: draft.maneuver,
-          choices: attackChoices, effects, projection: selected, defender, damage, defense })];
+          choices: attackChoices, effects, projection: selected, defender, damage, defense, term })];
         if (draft.pinned) {
           const pin = draft.pinned;
           const pinnedAttack = attackEntries.find(entry => entry.id === pin.attackId);
           const pinnedLocation = locations.find(entry => entry.id === pin.locationId);
-          const maneuver = MANEUVERS.find(entry => entry.id === pin.maneuver);
-          const projection = planOption(maneuver, model, pinnedAttack, pinnedLocation, activeManeuver, moved);
+          const pinnedManeuver = maneuvers.find(entry => entry.id === pin.maneuver)
+            ?? { id: pin.maneuver, label: maneuverLabel(pin.maneuver), unavailable: true };
+          const projection = planOption(pinnedManeuver, model, pinnedAttack, pinnedLocation, activeManeuver, moved);
           comparison.cards.unshift(comparisonCard(model, { title: "Pinned", attack: pinnedAttack, location: pinnedLocation,
             maneuver: pin.maneuver, choices: pin.attackChoices, projection, defender, damage: sheetDamage(pinnedAttack, token.actor),
-            defense, effects: attackOptionEffects(token.actor, pinnedAttack, pin.maneuver, pin.attackChoices) }));
+            defense, term, effects: attackOptionEffects(token.actor, pinnedAttack, pin.maneuver, pin.attackChoices) }));
         }
         Object.assign(comparison, {
           canPin: Boolean(attack && !this.#busy),
@@ -410,34 +444,42 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
             return { ...entry, label: `${entry.label} · ${score ?? "unavailable"}` };
           }), draft.defenseType),
           manualDefense, defenseScore: draft.defenseScore ?? "", defenseUnavailable: defense.score === undefined && !manualDefense,
-          damageThreshold: draft.damageThreshold, grlActive, maneuverRulesOpen: this.#ruleTopic === "maneuver",
-          optionRules: ATTACK_OPTIONS.filter(option => attackChoices.options.includes(option.id))
-            .map(option => ({ ...option, open: this.#ruleTopic === option.id }))
+          defenseTerm: term(defenseOption.label, "term")
         });
-        const optionRule = comparison.optionRules.find(option => option.open);
-        if (grlActive && (comparison.maneuverRulesOpen || optionRule)) {
-          const query = optionRule?.label ?? selected.label;
-          comparison.rules = { query, ...await lookupRules([query], optionRule ? "option" : "maneuver") };
-        }
       }
     }
+    const current = term(maneuverLabel(token.actor.system?.conditions?.maneuver), "maneuver");
+    const draftRule = term(selected.label, "maneuver");
+    const attackRule = attackPlan && attack && term(attack.label, "term", attack.originalName, attack.name);
+    const locationRule = attackPlan && target && location && term(location.id, "term");
+    const matches = await lookupRuleTerms([...ruleTerms.values()]);
+    let rules = null;
+    [...ruleTerms].forEach(([display, query], index) => {
+      if (!matches[index]?.length) return;
+      display.id = JSON.stringify(query);
+      if (this.#ruleTopic === display.id) rules = { label: display.label, query: query.names[0], references: matches[index] };
+    });
     let status = this.#drafts.status(key);
     if (this.#busy) status = this.#busy;
+    else if (this.#ended(model)) status = "Turn finished in GCO";
+    else if (maneuver.unavailable) status = "Choose a maneuver available in this world";
     else if (confirmed && token.actor.system.conditions.maneuver !== activeManeuver) status = "Restore the confirmed maneuver in the Game Aid";
     else if (moved) status = movement.message;
     else if (confirmed) status = "Maneuver confirmed for this turn";
     else if (!combat.started) status = "Waiting for combat to start";
     else if (!onTurn) status = "Waiting for your turn";
-    else if (!target && !draft.route) status = "Select a target or plot a path to use the plan";
+    else if (attackPlan && !target && !draft.route) status = "Select a target or plot a path to use the plan";
     else if (game.combat?.id !== combat.id) status = "Switch the tracker to the active encounter";
-    else if (!maneuverExists(draft.maneuver) || typeof token.setManeuver !== "function") status = "Game Aid maneuver unavailable";
+    else if (typeof token.setManeuver !== "function") status = "Game Aid maneuver unavailable";
 
     return {
       key, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
-      current: maneuverLabel(token.actor.system?.conditions?.maneuver),
-      maneuvers: options, selected, pathAlternative, attack, attacks: choices(attackEntries, attack?.id),
+      current, draftRule, attackRule, locationRule, attackPlan, rules,
+      showReadiness: combatant.hasPlayerOwner, ready: isReady(combatant),
+      canSetReadiness: canSetReadiness(combatant) && !this.#readinessPending.has(key),
+      maneuvers: options, basicOptions, selected, pathAlternative, attack, attacks: choices(attackEntries, attack?.id),
       locations: choices(locationOptions, location?.id), locationMissing: !location, comparison, spellPlan,
-      target, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing,
+      target: attackPlan ? target : null, picker: this.#pickerKey === key, editing: !this.#busy, maneuverEditing,
       filters: choices(FILTERS.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), draft.filter),
       targets: targets.filter(entry => draft.filter === "all" || entry.filter === draft.filter)
         .map(entry => ({ ...entry, selected: entry.id === target?.id })),
@@ -448,9 +490,21 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       canRoll: Boolean(canExecute && !rollReason),
       canDamage: Boolean(canExecute && !this.#damageReason(model, attack)),
       canEndTurn: this.#canEndTurn(model),
-      executionHint: confirmed ? (rollReason || "Roll attack selects the draft target from the token’s current position.")
+      executionHint: this.#ended(model) ? "The Combat Tracker still controls initiative."
+        : confirmed ? (attackPlan ? rollReason || "Roll attack selects the draft target from the token’s current position."
+          : "Resolve this maneuver’s actions in the Game Aid.")
         : "Confirm the maneuver on your turn to move or roll."
     };
+  }
+
+  _getHeaderControls() {
+    const controls = super._getHeaderControls();
+    if (game.modules.get(GRL_ID)?.active) {
+      const enabled = grlEnabled();
+      controls.push({ action: "toggleRulesLookup", icon: enabled ? "fa-solid fa-toggle-on" : "fa-solid fa-toggle-off",
+        label: enabled ? "Turn off GURPS Rules Lookup" : "Turn on GURPS Rules Lookup" });
+    }
+    return controls;
   }
 
   async _renderFrame(options) {
@@ -484,12 +538,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const part = this.element.querySelector(".gco-planner");
     part.addEventListener("change", event => {
       const { name, value } = event.target;
-      if (name === "maneuver") this.#update({ maneuver: value });
+      if (name === "maneuver" && getManeuvers().some(entry => entry.id === value)) this.#update({ maneuver: value });
       if (name === "attack") this.#update({ attackId: value });
       if (name === "location") this.#update({ locationId: value });
       if (name === "spell") {
-        const { key, token } = this.#selection();
-        if (key && (!value || getSpells(token.actor).some(entry => entry.id === value))) {
+        const { draft, token } = this.#selection();
+        if (draft?.maneuver === CONCENTRATE && (!value || getSpells(token.actor).some(entry => entry.id === value))) {
           this.#update({ spellId: value }, { keepConfirmation: true });
         }
       }
@@ -501,11 +555,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const score = number(value);
         this.#update({ defenseScore: Number.isSafeInteger(score) ? score : null }, { keepConfirmation: true });
       }
-      if (name === "damageThreshold") {
-        const threshold = number(value);
-        this.#update({ damageThreshold: Number.isSafeInteger(threshold) && threshold > 0 ? threshold : 1 }, { keepConfirmation: true });
-      }
     });
+    if (this.#focusRules) {
+      this.#focusRules = false;
+      part.querySelector("#gco-rule-results")?.focus();
+    }
     const preview = part.querySelector("canvas");
     if (preview && context.selected?.route) drawApproach(preview, context.grid, context.selected.route);
   }
@@ -540,6 +594,25 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#update({ attackChoices: readAttackChoices(choices) });
   }
 
+  static async #toggleReadiness(_event, button) {
+    const { key, combatant } = this.#selection();
+    if (!key || key !== this.#renderedKey || this.#readinessPending.has(key) || !canSetReadiness(combatant)) return;
+    const ready = button.getAttribute("aria-pressed") !== "true";
+    if (isReady(combatant) === ready) return;
+
+    this.#readinessPending.add(key);
+    button.disabled = true;
+    try {
+      if (!await setReadiness(combatant, ready)) throw new Error("Readiness update was canceled");
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Readiness update failed", error);
+      ui.notifications?.error("Foundry could not update your readiness.");
+    } finally {
+      this.#readinessPending.delete(key);
+      this.refresh();
+    }
+  }
+
   static #toggleSpells() {
     this.#spellsOpen = !this.#spellsOpen;
     void this.render();
@@ -550,10 +623,22 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     void this.render();
   }
 
-  static #toggleCombatRules(_event, button) {
-    const { topic } = button.dataset;
-    this.#ruleTopic = this.#ruleTopic === topic ? null : topic;
+  static #showRule(event, link) {
+    event.preventDefault();
+    this.#ruleTopic = link.dataset.rule;
+    this.#focusRules = true;
     void this.render();
+  }
+
+  static async #toggleRulesLookup() {
+    try {
+      await game.settings.set(MODULE_ID, GRL_ENABLED, !grlEnabled());
+      this.#ruleTopic = null;
+      this.refresh();
+    } catch (error) {
+      console.warn("GURPS Combat Oracle | Rules Lookup setting could not be saved", error);
+      ui.notifications?.warn("Foundry could not save your GURPS Rules Lookup preference.");
+    }
   }
 
   static #searchRules(_event, button) {
@@ -571,7 +656,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static #setManeuver(_event, button) {
-    this.#update({ maneuver: button.dataset.id });
+    if (getManeuvers().some(entry => entry.id === button.dataset.id)) this.#update({ maneuver: button.dataset.id });
   }
 
   static #togglePicker() {
@@ -779,6 +864,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #damageReason(model, attack) {
+    const reason = weaponManeuverReason(model.draft.maneuver, attack);
+    if (reason) return reason;
     if (!model.target) return "Choose a target to roll damage.";
     if (!attack || typeof attack.damage !== "string" || !attack.damage.trim()) return "Choose a sheet attack with damage.";
     return this.#weaponWorkflowReason(model, attack);
@@ -834,22 +921,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
   }
 
-  static async #endTurn() {
+  static #endTurn() {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canEndTurn(model)) return;
     this.#confirmation = null;
     this.#stopPlot();
-    this.#busy = "Ending turn…";
+    this.#endedTurns.set(model.key, model.turn);
     void this.render();
-    try {
-      await model.combat.nextTurn();
-    } catch (error) {
-      console.error("GURPS Combat Oracle | Could not end turn", error);
-      ui.notifications?.error("Foundry could not end this turn. Check the Combat Tracker.");
-    } finally {
-      this.#busy = null;
-      if (this.rendered) void this.render();
-    }
   }
 }
 
@@ -861,6 +939,7 @@ function openPlanner() {
 
 Hooks.once("init", () => {
   if (game.system.id !== "gurps") return;
+  game.settings.register(MODULE_ID, GRL_ENABLED, { scope: "user", config: false, type: Boolean, default: true });
   game.settings.register(MODULE_ID, PLAN_WHISPER, {
     name: "Confirmed plan whisper",
     hint: "Choose who receives the action summary when you confirm a plan.",
@@ -893,6 +972,7 @@ Hooks.once("init", () => {
   });
   Hooks.on("controlToken", (token, controlled) => planner?.refresh(token, controlled));
   Hooks.on("refreshToken", (token, flags) => planner?.refreshTargetHighlight(token, flags));
+  Hooks.on("renderCombatTracker", renderTrackerReadiness);
   Hooks.on("canvasTearDown", () => planner?.clearCanvas());
   for (const hook of ["canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",

@@ -1,13 +1,43 @@
-export const MANEUVERS = [
-  { id: "attack", label: "Attack", tradeoff: "No maneuver penalty" },
-  { id: "move_and_attack", label: "Move and Attack", tradeoff: "Melee −4, max 9 · Ranged Bulk penalty" }
+const BASIC_ATTACKS = [
+  { id: "attack", label: "Attack", move: "step", tradeoff: "No maneuver penalty" },
+  { id: "move_and_attack", label: "Move and Attack", move: "full", tradeoff: "Melee −4, max 9 · Ranged Bulk penalty" }
 ];
 
+export const CONCENTRATE = "concentrate";
+const ALL_OUT_MELEE = ["allout_attack", "aoa_determined", "aoa_double", "aoa_feint", "aoa_strong"];
+const RANGED_MANEUVERS = ["aoa_ranged", "committed_attack_ranged", "aoa_suppress"];
+
+export function getManeuvers(registry = globalThis.GURPS?.Maneuvers, localize = key => game.i18n.localize(key)) {
+  const entries = registry?.getAllInPlayData?.()
+    ?? Object.fromEntries(Object.entries(registry?.getAllInPlay?.() ?? registry?.getAll?.() ?? {})
+      .map(([id, entry]) => [id, entry.data ?? entry]));
+  if (!registry) return BASIC_ATTACKS;
+  return Object.entries(entries).map(([id, entry]) => ({
+    id, label: entry.label ? localize(entry.label) : id.replaceAll("_", " "),
+    move: entry.flags?.gurps?.move,
+    tradeoff: BASIC_ATTACKS.find(option => option.id === id)?.tradeoff
+  }));
+}
+
+export function isAttackManeuver(id) {
+  return BASIC_ATTACKS.some(entry => entry.id === id) || ALL_OUT_MELEE.includes(id) || RANGED_MANEUVERS.includes(id);
+}
+
+export function weaponManeuverReason(maneuver, attack) {
+  if (!isAttackManeuver(maneuver)) return "Use the Game Aid for this maneuver’s actions.";
+  if (maneuver === "aoa_suppress") return "Resolve Suppression Fire in the Game Aid.";
+  if (RANGED_MANEUVERS.includes(maneuver) && attack?.kind !== "ranged") return "This maneuver requires a ranged attack.";
+  if (ALL_OUT_MELEE.includes(maneuver) && maneuver !== "allout_attack" && attack?.kind !== "melee") {
+    return "This maneuver requires a melee attack.";
+  }
+  return "";
+}
+
 export const ATTACK_OPTIONS = [
-  { id: "rapid", label: "Rapid Strike", attackOnly: true },
+  { id: "rapid", label: "Rapid Strike" },
   { id: "telegraphic", label: "Telegraphic Attack" },
   { id: "mighty", label: "Mighty Blow", attackOnly: true, extraEffort: true },
-  { id: "flurry", label: "Flurry of Blows", attackOnly: true, extraEffort: true }
+  { id: "flurry", label: "Flurry of Blows", extraEffort: true }
 ];
 
 export const RAPID_MASTERY = [
@@ -31,6 +61,11 @@ export function attackOptionsReason(attack, maneuver, choices) {
   if (attack?.kind !== "melee") return "These options require a melee attack.";
   const requiresAttack = options.find(entry => entry.attackOnly);
   if (requiresAttack && maneuver !== "attack") return `${requiresAttack.label} requires the Attack maneuver.`;
+  const maneuverReason = weaponManeuverReason(maneuver, attack);
+  if (maneuverReason) return maneuverReason;
+  if (maneuver !== "attack" && !ALL_OUT_MELEE.includes(maneuver) && (choices.options.includes("rapid") || choices.options.includes("flurry"))) {
+    return "Rapid Strike requires Attack or a melee All-Out Attack.";
+  }
   if (options.filter(entry => entry.extraEffort).length > 1) return "Choose Mighty Blow or Flurry of Blows. Extra-effort attack options do not stack.";
   if (choices.options.includes("flurry") && !choices.options.includes("rapid")) return "Flurry of Blows requires Rapid Strike.";
   return "";
@@ -96,7 +131,7 @@ export function maneuverLabel(id) {
   if (!id || id === "undefined") return "None";
   const data = globalThis.GURPS?.Maneuvers?.getManeuver?.(id);
   if (data?.flags?.gurps?.name === id && data.label) return game.i18n.localize(data.label);
-  return MANEUVERS.find(maneuver => maneuver.id === id)?.label ?? id.replaceAll("_", " ");
+  return BASIC_ATTACKS.find(maneuver => maneuver.id === id)?.label ?? id.replaceAll("_", " ");
 }
 
 function* sheetEntries(entries, parent) {
@@ -177,12 +212,15 @@ export function getHitLocations(actor) {
   }));
 }
 
-export function getMoveAllowance(actor, maneuver, currentMove) {
+export function getMoveAllowance(actor, maneuver, currentMove, move) {
   const system = actor.system ?? {};
+  move ??= globalThis.GURPS?.Maneuvers?.getManeuver?.(maneuver)?.flags?.gurps?.move
+    ?? BASIC_ATTACKS.find(option => option.id === maneuver)?.move;
+  if (move === "none") return 0;
   const basicMove = number(system.basicmove?.value);
-  const step = maneuver === "attack" && basicMove !== null
+  const step = (move === "step" || move === "two-steps") && basicMove !== null
     ? (number(actor._getStep?.()) ?? Math.max(1, Math.ceil(basicMove / 10))) : null;
-  if (maneuver === "attack" && step === null) return null;
+  const fixed = move === "1" ? 1 : move === "two-steps" && step !== null ? step * 2 : step;
   const postureOverride = system.moveoverride?.posture;
 
   // The Game Aid puts the active movement mode's base in the unencumbered row. Its
@@ -204,11 +242,14 @@ export function getMoveAllowance(actor, maneuver, currentMove) {
     const liveMove = number(actor.getCurrentMove?.()) ?? number(system.currentmove);
     if ((!liveLimit || liveLimit === "full") && liveMove > 0) full = liveMove;
   }
-  if (full === null) return postureOverride ? null : step;
+  if (full === null) return postureOverride ? null : fixed;
   const posture = actor._getMoveAdjustedForPosture?.(full);
   const postureLimit = number(posture?.move);
   if (postureOverride && postureLimit === null) return null;
-  return Math.min(step ?? full, postureLimit ?? full);
+  const fromSystem = move && move !== "full" ? number(actor._adjustMove?.(full, move)?.move) : null;
+  const fraction = { "half": [1, 2], "×1/3": [1, 3], "×2/3": [2, 3] }[move];
+  const limit = fromSystem ?? fixed ?? (fraction ? Math.max(1, Math.floor(full * fraction[0] / fraction[1])) : full);
+  return Math.min(limit, postureLimit ?? full);
 }
 
 export function rangePenalty(yards) {
@@ -236,9 +277,11 @@ export function attackChance(skill) {
 
 export function attackRollPreview(attack, location, maneuver, rangeModifier, effects = {}) {
   if (attack?.level == null || location?.penalty == null || rangeModifier == null) return null;
+  if (weaponManeuverReason(maneuver, attack)) return null;
   if (typeof effects === "string") effects = attackOptionEffects(null, attack, maneuver, readAttackChoices(null, effects));
   if (effects.reason) return null;
-  let maneuverModifier = 0;
+  let maneuverModifier = maneuver === "aoa_determined" ? 4 : RANGED_MANEUVERS.includes(maneuver) ? 1 : 0;
+  if (maneuver === "aoa_ranged" && usesOnTarget()) maneuverModifier = 2;
   const moving = maneuver === "move_and_attack";
   if (moving && attack.kind === "melee") maneuverModifier = -4;
   if (moving && attack.kind === "ranged") {
@@ -254,4 +297,8 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier, eff
     skill, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
     defenseBonus: effects.defenseBonus ?? 0, rangeModifier, maneuverModifier, cap
   };
+}
+
+function usesOnTarget() {
+  return Boolean(globalThis.GURPS?.Maneuvers?.getAll?.()?.committed_aim);
 }

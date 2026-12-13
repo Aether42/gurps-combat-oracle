@@ -1,25 +1,22 @@
+{{#*inline "gcoTerm"}}
+  {{#if id}}<a class="gco-rule-term" href="#gco-rule-results" data-action="showRule" data-rule="{{id}}" title="Look up {{label}}">{{label}}</a>{{else}}{{label}}{{/if}}
+{{/inline}}
+
 {{#*inline "gcoRuleLinks"}}
-  <div class="gco-rule-references">
+  <section class="gco-rule-references" id="gco-rule-results" tabindex="-1" aria-label="GURPS Rules Lookup for {{label}}">
     <div class="gco-rule-heading">
-      <strong>GURPS Rules Lookup</strong>
-      {{#unless (eq status "inactive")}}
-        <button type="button" class="gco-link" data-action="searchRules" data-query="{{query}}">Search in GRL</button>
-      {{/unless}}
+      <strong>{{label}}</strong>
+      <button type="button" class="gco-link" data-action="searchRules" data-query="{{query}}">Open GRL search</button>
     </div>
-    {{#if references}}
-      <ul class="gco-reference-list">
-        {{#each references}}
-          <li>
-            {{#if link}}<button type="button" class="gco-link" data-action="openRulePDF" data-pdf="{{link}}" title="Open configured PDF">{{book}} p. {{page}} <i class="fa-solid fa-book-open" aria-hidden="true"></i></button>
-            {{else}}<span>{{book}} p. {{page}}</span>{{/if}}
-          </li>
-        {{/each}}
-      </ul>
-    {{else}}
-      <p class="gco-muted" role="status">{{#if (eq status "inactive")}}Enable GURPS Rules Lookup for indexed book and page references.
-        {{else}}{{#if (eq status "unavailable")}}The GRL index could not be loaded.{{else}}No exact reference in the GRL index.{{/if}}{{/if}}</p>
-    {{/if}}
-  </div>
+    <ul class="gco-reference-list">
+      {{#each references}}
+        <li>
+          {{#if link}}<button type="button" class="gco-link" data-action="openRulePDF" data-pdf="{{link}}" title="Open configured PDF">{{book}} p. {{page}} <i class="fa-solid fa-book-open" aria-hidden="true"></i></button>
+          {{else}}<span>{{book}} p. {{page}}</span>{{/if}}
+        </li>
+      {{/each}}
+    </ul>
+  </section>
 {{/inline}}
 
 <section class="gco-planner">
@@ -28,13 +25,29 @@
   {{else}}
     <header class="gco-character">
       {{#if portrait}}<img src="{{portrait}}" alt="" height="40" width="40">{{/if}}
-      <div><h2>{{actorName}}</h2><span class="gco-muted">Current maneuver · {{current}}</span></div>
+      <div><h2>{{actorName}}</h2><span class="gco-muted">Current maneuver · {{> gcoTerm current}}</span></div>
+      {{#if showReadiness}}
+        <button type="button" class="gco-readiness-button" data-action="toggleReadiness"
+                aria-label="Ready for my turn" aria-pressed="{{#if ready}}true{{else}}false{{/if}}"
+                data-tooltip="{{#if ready}}Mark Unready{{else}}Mark Ready{{/if}}" {{#unless canSetReadiness}}disabled{{/unless}}>
+          <span class="gco-readiness-mark" data-ready="{{#if ready}}true{{else}}false{{/if}}" aria-hidden="true"></span>
+          {{#if ready}}Ready{{else}}Unready{{/if}}
+        </button>
+      {{/if}}
     </header>
 
+    <div class="gco-fields">
+      <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
+        {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if unavailable}}disabled{{/if}}>{{label}}{{#if unavailable}} (Unavailable){{/if}}</option>{{/each}}
+      </select></label>
+      <p class="gco-muted">{{#if draftRule.id}}{{> gcoTerm draftRule}} · {{/if}}{{selected.movement}}</p>
+    </div>
+
+    {{#if spellPlan}}
     <section class="gco-spell-box" aria-label="Spell plan">
       <button class="gco-spell-toggle" type="button" data-action="toggleSpells" aria-controls="gco-spell-plan" aria-expanded="{{#if spellPlan.open}}true{{else}}false{{/if}}">
         <strong>Spell plan</strong>
-        {{#if spellPlan.name}}<span class="gco-muted">{{spellPlan.name}}</span>{{/if}}
+        {{#unless spellPlan.open}}{{#if spellPlan.name}}<span class="gco-muted">{{spellPlan.name}}</span>{{/if}}{{/unless}}
         <i class="fa-solid {{#if spellPlan.open}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
       </button>
       <div class="gco-spell-body" id="gco-spell-plan" {{#unless spellPlan.open}}hidden{{/unless}}>
@@ -46,6 +59,7 @@
             </select></label>
           </div>
           {{#if spellPlan.name}}
+            <strong>{{> gcoTerm spellPlan.term}}</strong>
             {{#if spellPlan.details}}
               <dl class="gco-spell-details">
                 {{#each spellPlan.details}}<div><dt>{{label}}</dt><dd>{{value}}</dd></div>{{/each}}
@@ -65,16 +79,18 @@
                 </ul>
               </div>
             {{/if}}
-            {{> gcoRuleLinks spellPlan.rules}}
           {{/if}}
         {{/if}}
       </div>
     </section>
+    {{/if}}
 
+    {{#if attackPlan}}
     {{#unless advanced}}
+      {{#if basicOptions}}
       <div class="gco-intent"><span class="gco-muted">Intent</span><strong>Close in and attack</strong></div>
       <div class="gco-comparison" role="group" aria-label="Draft maneuver">
-        {{#each maneuvers}}
+        {{#each basicOptions}}
           <button type="button" data-action="maneuver" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}" {{#unless ../maneuverEditing}}disabled{{/unless}}>
             <strong>{{label}}</strong><span>{{movement}}</span>
             {{#if probability}}<small>{{summary}}</small>{{else}}
@@ -84,14 +100,10 @@
           </button>
         {{/each}}
       </div>
+      {{/if}}
     {{/unless}}
 
     <div class="gco-fields">
-      {{#if advanced}}
-        <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
-          {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
-        </select></label>
-      {{/if}}
       <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
         <option value="">{{#if attacks}}Choose a sheet attack{{else}}No sheet attacks{{/if}}</option>
         {{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
@@ -102,6 +114,8 @@
           {{#each locations}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
         </select></label>
       {{/if}}
+      {{#if attackRule.id}}<p>{{> gcoTerm attackRule}}</p>{{/if}}
+      {{#if locationRule.id}}<p>{{> gcoTerm locationRule}}</p>{{/if}}
     </div>
 
     {{#if comparison}}
@@ -110,8 +124,8 @@
         <div class="gco-option-choices">
           {{#each comparison.options}}
             <label {{#if reason}}title="{{reason}}"{{/if}}>
-              <input type="checkbox" name="attackOption" value="{{id}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
-              <span>{{label}}{{#if extraEffort}} <small class="gco-muted">· 1 FP per attack</small>{{/if}}</span>
+              <input type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
+              <span>{{> gcoTerm term}}{{#if extraEffort}} <small class="gco-muted">· 1 FP per attack</small>{{/if}}</span>
             </label>
           {{/each}}
         </div>
@@ -160,6 +174,7 @@
         {{/if}}
       </div>
     </section>
+    {{/if}}
 
     <section class="gco-queue" aria-label="Queued movement">
       <div class="gco-queue-row">
@@ -209,21 +224,20 @@
               <label>Active defense <select name="defenseType" {{#unless editing}}disabled{{/unless}}>
                 {{#each comparison.defenses}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
               </select></label>
-              <label>Penetration threshold <input type="number" min="1" step="1" name="damageThreshold" value="{{comparison.damageThreshold}}" aria-describedby="gco-threshold-help" {{#unless editing}}disabled{{/unless}}></label>
               {{#if comparison.manualDefense}}<label>Defense score <input type="number" step="1" name="defenseScore" value="{{comparison.defenseScore}}" {{#unless editing}}disabled{{/unless}}></label>{{/if}}
             </div>
             {{#if comparison.defenseUnavailable}}<p class="gco-muted">This defense score is unavailable from the target’s sheet. You can enter a known value under Manual score.</p>{{/if}}
-            <p class="gco-muted" id="gco-threshold-help">The threshold is the minimum damage left after DR. Its odds assume a noncritical hit already landed and include rolls that armor stops completely.</p>
+            {{#if comparison.defenseTerm.id}}<p>{{> gcoTerm comparison.defenseTerm}}</p>{{/if}}
             <div class="gco-attack-cards {{#if comparison.pinned}}gco-attack-pair{{/if}}">
               {{#each comparison.cards}}
                 <article class="gco-attack-card">
                   <h4>{{title}}</h4>
-                  <strong>{{#if weapon}}{{weapon}}{{else}}No sheet attack{{/if}}</strong>
-                  <p>{{maneuver}} · {{optionLabel}}</p>
+                  <strong>{{#if weapon}}{{> gcoTerm weapon}}{{else}}No sheet attack{{/if}}</strong>
+                  <p>{{> gcoTerm maneuver}}{{#each options}}{{#if @first}} · {{else}} + {{/if}}{{> gcoTerm this}}{{/each}}</p>
                   {{#if attacks}}<p>{{attacks}} attacks at −{{rapidPenalty}} each{{#if mastery}} · {{mastery}}{{/if}}. Odds are per attack.</p>{{/if}}
                   {{#if fpCost}}<p>Planned cost · {{fpCost}} FP</p>{{/if}}
-                  {{#if location}}<p>{{location}} · DR {{armor}}{{#if effectiveDR}} · effective DR {{effectiveDR}}{{/if}}</p>{{/if}}
-                  {{#if damage}}<p>Sheet damage · {{damage}}{{#if mightyBonus}} · Mighty Blow +{{mightyBonus}}{{/if}}{{#if halfDamage}} · half damage at this range{{/if}}</p>{{/if}}
+                  {{#if location}}<p>{{> gcoTerm location}} · DR {{armor}}{{#if effectiveDR}} · effective DR {{effectiveDR}}{{/if}}</p>{{/if}}
+                  {{#if damage}}<p>Sheet damage · {{damage}}{{#if mightyBonus}} · Mighty Blow +{{mightyBonus}}{{/if}}{{#if strongBonus}} · Strong +{{strongBonus}}{{/if}}{{#if halfDamage}} · half damage at this range{{/if}}</p>{{/if}}
                   {{#if position}}<p>{{position}}</p>{{/if}}
                   <dl>
                     <div><dt>Effective skill</dt><dd>{{#if attackChance}}{{skill}}{{else}}—{{/if}}</dd></div>
@@ -231,7 +245,6 @@
                     <div><dt>Hit lands{{#if defense}} · {{defense}}{{/if}}</dt><dd>{{#if hitChance}}{{hitChance}}{{else}}—{{/if}}</dd></div>
                     <div><dt>Average rolled damage</dt><dd>{{#if averageDamage}}{{averageDamage}}{{else}}—{{/if}}</dd></div>
                     <div><dt>Average damage through DR</dt><dd>{{#if averagePenetration}}{{averagePenetration}}{{else}}—{{/if}}</dd></div>
-                    <div><dt>Chance of ≥ {{../comparison.damageThreshold}} through DR</dt><dd>{{#if penetration}}{{penetration}}{{else}}—{{/if}}</dd></div>
                     <div><dt>Average injury{{#if woundingMultiplier}} · ×{{woundingMultiplier}}{{/if}}</dt><dd>{{#if averageInjury}}{{averageInjury}}{{else}}—{{/if}}</dd></div>
                   </dl>
                   {{#if reason}}<p class="gco-muted">{{reason}}</p>{{/if}}
@@ -239,17 +252,12 @@
               {{/each}}
             </div>
             <p class="gco-muted">Averages assume a normal hit. Injury uses the damage-type multiplier. Use the Game Aid for hit-location injury effects and situational modifiers.</p>
-            {{#if comparison.grlActive}}
-              <div class="gco-combat-rule-actions">
-                <button type="button" class="gco-link" data-action="combatRules" data-topic="maneuver" aria-expanded="{{#if comparison.maneuverRulesOpen}}true{{else}}false{{/if}}">Maneuver reference</button>
-                {{#each comparison.optionRules}}<button type="button" class="gco-link" data-action="combatRules" data-topic="{{id}}" aria-expanded="{{#if open}}true{{else}}false{{/if}}">{{label}} reference</button>{{/each}}
-              </div>
-              {{#if comparison.rules}}{{> gcoRuleLinks comparison.rules}}{{/if}}
-            {{/if}}
           {{/if}}
         </div>
       </section>
     {{/if}}
+
+    {{#if rules}}{{> gcoRuleLinks rules}}{{/if}}
 
     {{#if confirming}}
       <section class="gco-confirm" aria-label="Confirm maneuver">
@@ -265,8 +273,10 @@
     <section class="gco-execute" aria-label="Execute plan">
       <div class="gco-segments">
         <button type="button" data-action="move" {{#unless canMove}}disabled{{/unless}}>Play move</button>
-        <button type="button" data-action="roll" {{#unless canRoll}}disabled{{/unless}}>Roll attack</button>
-        <button type="button" data-action="damage" {{#unless canDamage}}disabled{{/unless}}>Roll damage</button>
+        {{#if attackPlan}}
+          <button type="button" data-action="roll" {{#unless canRoll}}disabled{{/unless}}>Roll attack</button>
+          <button type="button" data-action="damage" {{#unless canDamage}}disabled{{/unless}}>Roll damage</button>
+        {{/if}}
         <button type="button" class="gco-end-turn" data-action="endTurn" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
       </div>
       <p class="gco-muted">{{executionHint}}</p>

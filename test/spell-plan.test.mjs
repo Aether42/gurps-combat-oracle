@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getSpells } from "../scripts/gurps.mjs";
-import { findRuleReferences, lookupRules, pdfReference } from "../scripts/rules-lookup.mjs";
+import { GRL_ID, findRuleReferences, grlEnabled, lookupRuleTerms, pdfReference } from "../scripts/rules-lookup.mjs";
 import { Drafts } from "../scripts/state.mjs";
 
 test("the spell picker reads prepared sheet fields and includes spells in collapsed containers", () => {
@@ -61,14 +61,21 @@ test("GRL preserves book and page when a link is unusable and distinguishes comb
 test("GRL remains optional and a spell selection persists per combatant", async t => {
   const storage = new Map();
   const { game, localStorage } = globalThis;
-  globalThis.game = { modules: new Map() };
+  const mockGame = { modules: new Map(), settings: { get: () => false } };
+  globalThis.game = mockGame;
   globalThis.localStorage = {
     getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)
   };
   t.after(() => Object.assign(globalThis, { game, localStorage }));
-  assert.deepEqual(await lookupRules(["Minor Healing"], "spell"), { status: "inactive", references: [] });
+  const terms = [{ names: ["Minor Healing"], kind: "spell" }];
+  assert.deepEqual(await lookupRuleTerms(terms), []);
+  mockGame.modules.set(GRL_ID, { active: true });
+  assert.deepEqual(await lookupRuleTerms(terms), []);
+  mockGame.settings.get = () => true;
+  assert.equal(grlEnabled(), true);
   const drafts = new Drafts();
-  drafts.update("mage", { spellId: "spell-minor" });
+  drafts.update("mage", { spellId: "spell-minor", maneuver: "concentrate" });
   assert.equal(new Drafts().get("mage").spellId, "spell-minor");
+  assert.equal(new Drafts().get("mage").maneuver, "concentrate");
   assert.equal(new Drafts().get("guard").spellId, "");
 });
