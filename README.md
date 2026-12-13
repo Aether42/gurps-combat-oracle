@@ -2,14 +2,14 @@
 
 GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition Game Aid (`gurps`). Its first playable slice, **Close in and attack**, lets a player prepare a maneuver and compare attack rolls while another combatant acts.
 
-## Local installation
+## Installation in Foundry
 
 1. Install the [GURPS 4th Edition Game Aid](https://foundryvtt.com/packages/gurps) and create or open a GURPS world. This development build targets Foundry VTT 13.351 and the 14 series with Game Aid 0.18.27 or later. See the verification scope below.
-2. Create `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path**. Extract the development ZIP into that folder. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
-3. Restart Foundry and launch the world. As GM, open **Game Settings → Manage Modules**, enable **GURPS Combat Oracle**, and apply the change.
+2. In Foundry Setup, open **Add-on Modules → Install Module**. Paste the [manifest URL](https://raw.githubusercontent.com/Aether42/gurps-combat-oracle/master/module.json) into **Manifest URL** and click **Install**.
+3. Launch the world. As GM, open **Game Settings → Manage Modules**, enable **GURPS Combat Oracle**, and apply the change.
 4. Open the scene’s **Token Controls** and click the compass icon labeled **GURPS Combat Oracle**.
 
-The module runs without a package install, build step, Solo Gaming Engine, or GURPS Rules Lookup. The ZIP is a local development artifact.
+For manual installation, extract the [release ZIP](https://github.com/Aether42/gurps-combat-oracle/releases/download/v0.1.0-dev.1/gurps-combat-oracle-0.1.0-dev.1.zip) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
 ## Two-combatant QA walkthrough
 
