@@ -89,7 +89,7 @@
 .gco-planner .gco-primary:not(:disabled):hover { background: #ffcf94; }
 .gco-planner .gco-primary:disabled { background: #3d4141; color: var(--gco-text); border-color: var(--gco-edge); opacity: .85; }
 
-#board.gco-plotting { cursor: crosshair; }
+#board.gco-plotting { cursor: crosshair; touch-action: none; }
 .gco-queue { display: grid; gap: 5px; padding: 8px 9px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-queue-row, .gco-queue-edit { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .gco-queue-edit { justify-content: flex-start; }

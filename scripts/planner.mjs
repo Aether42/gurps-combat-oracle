@@ -111,6 +111,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #busy = null;
   #refreshPending = false;
   #plotKey = null;
+  #plotMoveHook = null;
+  #dragPreview = null;
+  #queuedOnMap = null;
   #map = new MapRoute();
 
   refresh(token, controlled) {
@@ -166,11 +169,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #stopPlot() {
     this.#plotKey = null;
+    if (this.#plotMoveHook !== null) Hooks.off("preMoveToken", this.#plotMoveHook);
+    this.#plotMoveHook = null;
+    this.#dragPreview = null;
     this.#map.stopEditing();
   }
 
   clearCanvas() {
     this.#stopPlot();
+    this.#queuedOnMap = null;
     this.#map.clear();
   }
 
@@ -241,7 +248,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     super._onRender(context, options);
     this.#renderedKey = context.key ?? null;
     if (this.#plotKey !== this.#renderedKey) this.#stopPlot();
-    this.#map.draw(context.selected?.queued);
+    this.#queuedOnMap = context.selected?.queued ?? null;
+    this.#drawQueue();
     const part = this.element.querySelector(".gco-planner");
     part.addEventListener("change", event => {
       if (event.target.name === "maneuver") this.#update({ maneuver: event.target.value });
@@ -329,32 +337,75 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static #togglePlot() {
-    const { key } = this.#selection();
+    const { key, token } = this.#selection();
     if (!key || key !== this.#renderedKey || this.#busy) return;
     if (this.#plotKey === key) this.#stopPlot();
     else {
       this.#plotKey = key;
-      this.#map.start(point => this.#addWaypoint(point), () => {
-        this.#stopPlot();
-        void this.render();
+      this.#plotMoveHook = Hooks.on("preMoveToken", document => {
+        if (document === token.document) return false;
+      });
+      this.#map.start({
+        grabOffset: point => {
+          if (!token.bounds.contains(point.x, point.y)) return null;
+          const middle = center(token);
+          return { x: middle.x - point.x, y: middle.y - point.y };
+        },
+        preview: point => this.#previewWaypoint(point),
+        add: point => this.#addWaypoint(point),
+        done: () => {
+          this.#stopPlot();
+          void this.render();
+        }
       });
     }
     void this.render();
   }
 
-  #addWaypoint(point) {
-    const { key, grid, token, draft } = this.#selection();
-    if (!key || key !== this.#plotKey || key !== this.#renderedKey) return;
+  #currentPlot() {
+    const model = this.#selection();
+    return model.key && model.key === this.#plotKey && model.key === this.#renderedKey && !this.#busy ? model : null;
+  }
+
+  #routeWithWaypoint({ grid, token, draft }, point) {
     const origin = position(token.document);
     const route = draft.route ?? { origin, points: [] };
-    if (!samePosition(route.origin, origin)) {
+    if (!samePosition(route.origin, origin)) return null;
+    const waypoint = waypointAt(token.document, point, grid.isGridless);
+    const previous = route.points.at(-1) ?? route.origin;
+    if (previous.x === waypoint.x && previous.y === waypoint.y) return route;
+    return { origin: route.origin, points: [...route.points, waypoint] };
+  }
+
+  #addWaypoint(point) {
+    const model = this.#currentPlot();
+    if (!model) return;
+    const route = this.#routeWithWaypoint(model, point);
+    if (!route) {
       ui.notifications?.warn("Token position changed. Clear the path and plot it again.");
       return;
     }
-    const waypoint = waypointAt(token.document, point, grid.isGridless);
-    const previous = route.points.at(-1) ?? route.origin;
-    if (previous.x === waypoint.x && previous.y === waypoint.y) return;
-    this.#update({ route: { origin: route.origin, points: [...route.points, waypoint] } });
+    if (route.points.length && route !== model.draft.route) this.#update({ route });
+  }
+
+  #previewWaypoint(point) {
+    const model = point ? this.#currentPlot() : null;
+    const draftRoute = model ? this.#routeWithWaypoint(model, point) : null;
+    this.#dragPreview = null;
+    if (draftRoute) {
+      const { token, grid, draft, factor } = model;
+      const allowance = getMoveAllowance(token.actor, draft.maneuver, currentMove);
+      const start = center(token);
+      const route = draftRoute.points.length
+        ? assessRoute(token, grid, draftRoute, { allowance, factor, onTurn: this.#onTurn(model), preview: true })
+        : { centers: [start], endpoint: start };
+      this.#dragPreview = { route, token };
+    }
+    this.#drawQueue();
+  }
+
+  #drawQueue() {
+    this.#map.draw(this.#dragPreview?.route ?? this.#queuedOnMap, this.#dragPreview?.token);
   }
 
   static #undoWaypoint() {

@@ -78,7 +78,7 @@
           {{#if plotting}}Done plotting{{else}}{{#if hasRoute}}Edit path{{else}}Plot path{{/if}}{{/if}}
         </button>
       </div>
-      {{#if plotting}}<p class="gco-muted">Click the map to add waypoints. Press Escape to finish plotting.</p>{{/if}}
+      {{#if plotting}}<p class="gco-muted">Click to add a waypoint, or drag the token preview and release on the map. Press Escape to finish plotting.</p>{{/if}}
       {{#if hasRoute}}
         <p>{{waypoints}} {{#if (eq waypoints 1)}}waypoint{{else}}waypoints{{/if}}{{#if selected.queuedCost}} · {{selected.queuedCost}} movement cost{{/if}}</p>
         {{#if selected.queued.reason}}<p class="gco-missing" role="status">{{selected.queued.reason}}</p>{{/if}}
