@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { damagePreview, hitChance, locationDR, sheetDamage, sheetDefenses } from "../scripts/attack-comparison.mjs";
+import { damagePreview, defenseModifier, hitChance, locationDR, sheetDamage, sheetDefenses } from "../scripts/attack-comparison.mjs";
 import { attackChance, attackOptionEffects, attackRollPreview, defaultTargetFilter, getAttacks, getManeuvers, getMoveAllowance,
   readAttackChoices } from "../scripts/gurps.mjs";
 import { approach, sceneTargetRows, weaponRange } from "../scripts/scene.mjs";
 import { Drafts, actingCombatant, canUsePlan } from "../scripts/state.mjs";
-import { maneuverActions, usesTargetPicker } from "../scripts/maneuver-actions.mjs";
+import { defenseActions, maneuverActions, usesTargetPicker } from "../scripts/maneuver-actions.mjs";
 
 test("3d6 uses the automatic failures and standard attack minimum", () => {
   assert.equal(attackChance(2), 0);
@@ -94,6 +94,51 @@ test("Telegraphic Attack improves the attack roll and defense without expanding 
   assert.ok(hitChance(telegraphic, 8) < hitChance(normal, 8));
   assert.equal(attackRollPreview(melee, torso, "move_and_attack", 0, "telegraphic").skill, 9);
   assert.equal(attackRollPreview({ ...melee, kind: "ranged" }, torso, "attack", 0, "telegraphic"), null);
+});
+
+test("Deceptive Attack and Prediction Shot trade skill for the applicable defense up to the skill floor", () => {
+  const torso = { penalty: 0 };
+  const melee = { level: 14, kind: "melee" };
+  const ranged = { level: 14, kind: "ranged" };
+  const deceptive = readAttackChoices({ options: ["deceptive"], deception: 2 });
+  const preview = (attack, choices) => attackRollPreview(attack, torso, "attack", 0, attackOptionEffects(null, attack, "attack", choices));
+  let roll = preview(melee, deceptive);
+  assert.equal(roll.skill, 10);
+  assert.equal(defenseModifier(roll, "parry"), -2);
+  assert.equal(preview(melee, { ...deceptive, deception: 3 }), null);
+  assert.match(attackOptionEffects(null, melee, "attack", { ...deceptive, options: ["deceptive", "telegraphic"] }).reason, /cannot be combined/);
+  roll = preview(ranged, { ...deceptive, options: ["prediction"] });
+  assert.equal(roll.skill, 10);
+  assert.equal(defenseModifier(roll, "dodge"), -2);
+  assert.equal(defenseModifier(roll, "block"), 0);
+  assert.equal(defenseModifier(roll, "manual"), 0);
+});
+
+test("attack forms, off-hand training, volley limits, and movement options change only the applicable forecast", () => {
+  const torso = { penalty: 0 };
+  const broadsword = { level: 18, reach: "1", kind: "melee", mode: "Swing" };
+  const rifle = { level: 14, kind: "ranged", rof: "50" };
+  const ambidextrous = { system: { ads: { "00000": { name: "Ambidexterity" } } } };
+  const effects = (attack, options, overrides, maneuver = "attack", actor) =>
+    attackOptionEffects(actor, attack, maneuver, readAttackChoices({ options, ...overrides }));
+  assert.equal(effects(broadsword, ["dual", "offHand"]).skillModifier, -8);
+  assert.equal(effects(broadsword, ["dual", "offHand"], {}, "attack", ambidextrous).skillModifier, -4);
+  assert.equal(effects(broadsword, ["dual"], { dualTraining: 4, dualSameTarget: false }).defenseBonus, 0);
+  assert.match(effects(broadsword, ["rapid", "dual"]).reason, /own attack sequence/);
+  assert.equal(effects(broadsword, ["dual"], {}, "move_and_attack").reason, "");
+  assert.equal(effects(broadsword, ["committedDetermined"], { committedStep: true }).skillModifier, 0);
+  assert.equal(effects(broadsword, ["committedStrong"], { committedStep: true }).extraStep, true);
+  assert.equal(effects(broadsword, ["defensive", "giantStep"]).fpCost, 1);
+  const lunge = effects(broadsword, ["greatLunge"]);
+  assert.ok(lunge.lungeSwing);
+  assert.equal(weaponRange(broadsword, lunge.extendedReach).contains(2), true);
+  const charge = effects(broadsword, ["heroicCharge", "deceptive"], {}, "move_and_attack");
+  assert.equal(attackRollPreview(broadsword, torso, "move_and_attack", 0, charge).skill, 16);
+  const volley = effects(rifle, ["rapidFire"], { shots: 60 });
+  assert.equal(volley.shots, 50);
+  assert.equal(volley.skillModifier, 6);
+  assert.equal(effects(rifle, ["dual", "rapidFire"], { shots: 9 }).skillModifier, -2);
+  assert.match(effects({ ...rifle, rof: "3×9" }, ["rapidFire"]).reason, /numeric Rate of Fire/);
 });
 
 test("defense comparisons use prepared sheet scores and keep unavailable defenses distinct", () => {
@@ -202,6 +247,8 @@ test("maneuver actions match the selected form and only applicable plans offer a
   assert.deepEqual(ids("aoa_suppress"), ["sheet"]);
   assert.deepEqual(ids("aod_double"), ["dodge", "parry", "block"]);
   assert.deepEqual(ids("change_posture"), ["posture"]);
+  assert.deepEqual(defenseActions("concentrate").map(entry => entry.id), ["dodge", "parry", "block"]);
+  assert.deepEqual(defenseActions("allout_aim"), []);
   assert.equal(usesTargetPicker("feint"), true);
   assert.equal(usesTargetPicker("concentrate"), false);
 });
@@ -291,6 +338,10 @@ test("target rows are nearest first and omit tokens hidden from the player", () 
   const rows = sceneTargetRows([far, actor, hidden, unseen, near], actor, grid, "yd", false,
     new Map([[-1, "hostile"], [1, "friendly"]]));
   assert.deepEqual(rows.map(row => [row.id, row.filter, row.distanceText]), [["near", "hostile", "2 yd"], ["far", "friendly", "5 yd"]]);
+  const withSelf = sceneTargetRows([far, actor, hidden, unseen, near], actor, grid, "yd", false,
+    new Map([[-1, "hostile"], [1, "friendly"]]), { includeSelf: true });
+  assert.deepEqual(withSelf.map(row => [row.id, row.filter, row.distanceText]),
+    [["actor", "friendly", "0 yd"], ["near", "hostile", "2 yd"], ["far", "friendly", "5 yd"]]);
   assert.equal(defaultTargetFilter("close-in-and-attack"), "hostile");
   assert.equal(defaultTargetFilter("heal"), "friendly");
 });
@@ -324,7 +375,7 @@ test("a pin keeps its attack, location, maneuver and option across draft edits a
     } }));
     const migrated = drafts.get("old-rapid");
     assert.deepEqual(migrated.attackChoices.options, ["telegraphic"]);
-    assert.deepEqual(migrated.pinned.attackChoices, { options: ["rapid"], rapidCount: 2, mastery: "auto" });
+    assert.deepEqual(migrated.pinned.attackChoices, readAttackChoices(null, "rapid"));
     const pin = { attackId: "melee.00000", locationId: "Torso", maneuver: "attack",
       attackChoices: readAttackChoices({ options: ["rapid", "mighty"], rapidCount: 4, mastery: "half" }) };
     drafts.update("legacy", { pinned: pin });

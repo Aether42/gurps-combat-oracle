@@ -23,10 +23,14 @@ export function sheetDefenses(actor) {
   };
 }
 
-export function hitChance(roll, defense) {
+export function defenseModifier(roll, defenseType) {
+  return (roll.defenseBonus ?? 0) + (defenseType === "dodge" ? roll.dodgeBonus ?? 0 : 0);
+}
+
+export function hitChance(roll, defense, defenseType) {
   if (defense === undefined) return null;
   if (defense === null) return roll.chance;
-  const defended = attackChance(Math.max(4, defense + roll.defenseBonus));
+  const defended = attackChance(Math.max(4, defense + defenseModifier(roll, defenseType)));
   return roll.criticalChance + (roll.chance - roll.criticalChance) * (1 - defended);
 }
 

@@ -8,6 +8,7 @@ const weaponActions = [
 const dodge = { id: "dodge", label: "Roll Dodge", formula: "Dodge" };
 const parry = { id: "parry", label: "Roll Parry", formula: "Parry" };
 const block = { id: "block", label: "Roll Block", formula: "Block" };
+const activeDefenses = [dodge, parry, block];
 const feint = { id: "feint", label: "Roll Feint" };
 
 const actionsByManeuver = {
@@ -25,11 +26,17 @@ const actionsByManeuver = {
   aod_dodge: [dodge],
   aod_parry: [parry],
   aod_block: [block],
-  aod_double: [dodge, parry, block]
+  aod_double: activeDefenses
 };
 
 export function maneuverActions(id) {
   return Object.hasOwn(actionsByManeuver, id) ? actionsByManeuver[id] : isAttackManeuver(id) ? weaponActions : [];
+}
+
+export function defenseActions(maneuver) {
+  if (maneuver === "committed_aim") return [dodge];
+  if (["aim", CONCENTRATE, "evaluate"].includes(maneuver)) return activeDefenses;
+  return maneuverActions(maneuver).filter(action => action.formula);
 }
 
 export function usesTargetPicker(id) {

@@ -10,7 +10,8 @@ export function newDraft() {
   return {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
-    pinned: null, defenseType: "none", defenseScore: null, spellId: "", feintSkill: "", posture: ""
+    pinned: null, defenseType: "none", defenseScore: null, spellId: "", spellTargetId: "", spellFilter: "",
+    feintSkill: "", posture: ""
   };
 }
 
@@ -50,7 +51,7 @@ export class Drafts {
         data = null;
       }
       const draft = newDraft();
-      for (const field of ["attackId", "targetId", "locationId", "spellId", "feintSkill", "posture"]) {
+      for (const field of ["attackId", "targetId", "locationId", "spellId", "spellTargetId", "feintSkill", "posture"]) {
         if (typeof data?.[field] === "string") draft[field] = data[field];
       }
       if (maneuverId(data?.maneuver)) draft.maneuver = data.maneuver;
@@ -60,6 +61,7 @@ export class Drafts {
       if (DEFENSE_OPTIONS.some(entry => entry.id === data?.defenseType)) draft.defenseType = data.defenseType;
       else if (draft.defenseScore !== null) draft.defenseType = "manual";
       if (FILTERS.includes(data?.filter)) draft.filter = data.filter;
+      if (FILTERS.includes(data?.spellFilter)) draft.spellFilter = data.spellFilter;
       draft.route = readRoute(data?.route);
       this.#drafts.set(key, draft);
     }

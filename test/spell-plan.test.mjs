@@ -21,8 +21,21 @@ test("the spell picker reads prepared sheet fields and includes spells in collap
     "Maintenance cost": "0", Class: "Regular", College: "Healing", Resistance: "HT"
   });
   assert.equal(healing.originalName, "Minor Healing");
+  assert.equal(healing.healing, true);
+  assert.equal(apportation.healing, false);
   assert.equal(healing.notes, "First line\nSecond line");
   assert.equal(healing.pageReference, "M91");
+});
+
+test("healing targeting recognizes imported college and original names", () => {
+  const actor = { system: { spells: {
+    "00000": { name: "Restore", originalName: "Great Healing", level: 15 },
+    "00001": { name: "Relieve Pain", college: "Body Control; Healing College", level: 14 },
+    "00002": { name: "Steal Vitality", college: "Healing", level: 13 }
+  } } };
+  assert.deepEqual(Object.fromEntries(getSpells(actor).map(spell => [spell.label, spell.healing])), {
+    "Relieve Pain": true, Restore: true, "Steal Vitality": false
+  });
 });
 
 test("GRL lookup matches spell names with college suffixes and honors the world filter", () => {
@@ -74,8 +87,14 @@ test("GRL remains optional and a spell selection persists per combatant", async 
   mockGame.settings.get = () => true;
   assert.equal(grlEnabled(), true);
   const drafts = new Drafts();
-  drafts.update("mage", { spellId: "spell-minor", maneuver: "concentrate" });
+  drafts.update("mage", { spellId: "spell-minor", maneuver: "concentrate", spellTargetId: "ally", targetId: "enemy",
+    spellFilter: "neutral", filter: "hostile" });
   assert.equal(new Drafts().get("mage").spellId, "spell-minor");
   assert.equal(new Drafts().get("mage").maneuver, "concentrate");
   assert.equal(new Drafts().get("guard").spellId, "");
+  assert.equal(new Drafts().get("mage").spellTargetId, "ally");
+  assert.equal(new Drafts().get("mage").spellFilter, "neutral");
+  assert.equal(new Drafts().get("mage").targetId, "enemy");
+  assert.equal(new Drafts().get("mage").filter, "hostile");
+  assert.equal(new Drafts().get("guard").spellTargetId, "");
 });

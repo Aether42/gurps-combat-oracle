@@ -20,22 +20,22 @@ export function distance(grid, from, to) {
   return number(grid.measurePath(waypoints).distance);
 }
 
-export function sceneTargetRows(tokens, actorToken, grid, units, isGM, dispositions) {
+export function sceneTargetRows(tokens, actorToken, grid, units, isGM, dispositions, { includeSelf = false } = {}) {
   const from = center(actorToken);
-  return tokens.filter(token => token !== actorToken && token.actor && token.visible
+  return tokens.filter(token => (includeSelf || token !== actorToken) && token.actor && token.visible
     && (isGM || !token.document.hidden)).map(token => {
     const measured = distance(grid, from, center(token));
     return {
       id: token.id, token, name: token.name, img: token.document.texture.src,
       disposition: token.document.disposition, distance: measured,
       distanceText: formatDistance(measured, units),
-      filter: dispositions.get(token.document.disposition)
+      filter: token === actorToken ? "friendly" : dispositions.get(token.document.disposition)
     };
   }).sort((first, second) => (first.distance ?? Infinity) - (second.distance ?? Infinity)
     || first.name.localeCompare(second.name) || first.id.localeCompare(second.id));
 }
 
-export function weaponRange(attack) {
+export function weaponRange(attack, extendedReach = 0) {
   if (!attack) return null;
   if (attack.kind === "ranged") {
     const parts = String(attack.range ?? "").trim().match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*)?(\d+(?:\.\d+)?)$/);
@@ -57,10 +57,10 @@ export function weaponRange(attack) {
     ranges.push([min, Number(match[2] ?? min)]);
   }
   const min = Math.min(...ranges.map(range => range[0]));
-  const max = Math.max(...ranges.map(range => range[1]));
+  const max = Math.max(...ranges.map(range => range[1])) + extendedReach;
   return { min, max, contains: yards => {
     const reach = Math.max(0, Math.ceil(yards - EPSILON));
-    return ranges.some(([from, to]) => reach >= from && reach <= to);
+    return ranges.some(([from, to]) => reach >= from && reach <= to + extendedReach);
   } };
 }
 

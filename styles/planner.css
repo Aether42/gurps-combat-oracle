@@ -72,6 +72,10 @@
 .gco-character { display: flex; align-items: center; gap: 11px; }
 .gco-character img, .gco-targets img { border: 1px solid #8b6a48; border-radius: 50%; object-fit: cover; background: var(--gco-panel); }
 .gco-character h2 { margin-bottom: 4px; overflow-wrap: anywhere; }
+.gco-maneuver-progress { display: grid; gap: 4px; margin: 0; }
+.gco-maneuver-progress div { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.gco-maneuver-progress dt { font-weight: 650; }
+.gco-maneuver-progress dd { margin: 0; color: var(--gco-muted); }
 .gco-character > div { flex: 1; min-width: 0; }
 .gco-character .gco-readiness-button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .gco-readiness-mark {
@@ -166,7 +170,8 @@
 .gco-compare-buttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .gco-compare-inputs, .gco-attack-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .gco-compare-inputs label { display: grid; gap: 3px; }
-.gco-compare-inputs :is(input, select) { width: 100%; }
+.gco-compare-inputs :is(input[type="number"], select) { width: 100%; }
+.gco-compare-inputs label:has(input[type="checkbox"]) { display: flex; align-items: center; }
 .gco-attack-card { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 8px; border: 1px solid var(--gco-edge); border-radius: 7px; background: var(--gco-panel); overflow-wrap: anywhere; }
 .gco-attack-card h4 { font: inherit; font-weight: 700; color: var(--gco-accent); }
 .gco-attack-card p { color: var(--gco-muted); }

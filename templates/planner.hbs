@@ -19,6 +19,40 @@
   </section>
 {{/inline}}
 
+{{#*inline "gcoTargetPicker"}}
+  <section class="gco-target-box" aria-label="{{label}}">
+    <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if open}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
+      <span class="gco-target-caption">Target</span>
+      {{#if target}}<strong>{{target.name}}</strong><span class="gco-distance">{{target.distanceText}}</span>
+      {{else}}{{#if missing}}<strong class="gco-missing">Target unavailable</strong>
+        {{else}}<strong {{#unless optional}}class="gco-missing"{{/unless}}>{{emptyLabel}}</strong>{{/if}}
+      {{/if}}
+      <i class="fa-solid {{#if open}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
+    </button>
+    <div id="gco-picker" class="gco-picker" {{#unless open}}hidden{{/unless}}>
+      {{#if open}}
+        <div class="gco-picker-heading"><span>Nearest first</span>
+          {{#if clearable}}<button type="button" class="gco-link" data-action="target" data-id="">Clear target</button>{{/if}}
+        </div>
+        <div class="gco-segments gco-filters" role="group" aria-label="Target disposition">
+          {{#each filters}}<button type="button" data-action="filter" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">{{label}}</button>{{/each}}
+        </div>
+        <ul class="gco-targets">
+          {{#each targets}}
+            <li><button type="button" data-action="target" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">
+              {{#if img}}<img src="{{img}}" alt="" width="28" height="28">{{/if}}
+              <span>{{name}}</span><small>{{distanceText}}</small>
+              {{#if selected}}<i class="fa-solid fa-check" aria-hidden="true"></i>{{/if}}
+            </button></li>
+          {{else}}
+            <li class="gco-muted">No visible tokens match this filter.</li>
+          {{/each}}
+        </ul>
+      {{/if}}
+    </div>
+  </section>
+{{/inline}}
+
 <section class="gco-planner">
   {{#if emptyMessage}}
     <p class="gco-empty">{{emptyMessage}}</p>
@@ -43,6 +77,19 @@
       <p class="gco-muted">{{#if draftRule.id}}{{> gcoTerm draftRule}} · {{/if}}{{selected.movement}}</p>
     </div>
 
+    {{#if progress.rows}}
+      <dl class="gco-maneuver-progress" aria-label="Maneuver progress">
+        {{#each progress.rows}}<div><dt>{{label}}</dt><dd>{{value}}</dd></div>{{/each}}
+      </dl>
+    {{/if}}
+    {{#if progress.aimLost}}<p class="gco-missing" role="status">Aim was lost after an active defense.</p>{{/if}}
+    {{#if progress.concentrationLost}}<p class="gco-missing" role="status">Concentration was lost after a failed Will−3 check.</p>{{/if}}
+    {{#if progress.pending}}
+      <div class="gco-queue-row"><span>Active defense · Will−3 check pending</span>
+        <button type="button" data-action="concentrationCheck" {{#unless editing}}disabled{{/unless}}>Roll Will−3</button>
+      </div>
+    {{/if}}
+
     {{#if spellPlan}}
     <section class="gco-spell-box" aria-label="Spell plan">
       <button class="gco-spell-toggle" type="button" data-action="toggleSpells" aria-controls="gco-spell-plan" aria-expanded="{{#if spellPlan.open}}true{{else}}false{{/if}}">
@@ -58,6 +105,7 @@
               {{#each spellPlan.spells}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
             </select></label>
           </div>
+          {{> gcoTargetPicker spellPlan.targetPicker}}
           {{#if spellPlan.name}}
             <strong>{{> gcoTerm spellPlan.term}}</strong>
             {{#if spellPlan.details}}
@@ -143,7 +191,7 @@
           {{#each comparison.options}}
             <div class="gco-option-choice" {{#if reason}}title="{{reason}}"{{/if}}>
               <input id="gco-option-{{id}}" type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
-              <span>{{#if term.id}}{{> gcoTerm term}}{{else}}<label for="gco-option-{{id}}">{{label}}</label>{{/if}}{{#if extraEffort}} <small class="gco-muted">· 1 FP per attack</small>{{/if}}</span>
+              <span>{{#if term.id}}{{> gcoTerm term}}{{else}}<label for="gco-option-{{id}}">{{label}}</label>{{/if}}{{#if note}} <small class="gco-muted">· {{note}}</small>{{/if}}</span>
             </div>
           {{/each}}
         </div>
@@ -157,6 +205,34 @@
           {{#if comparison.extendedRapid}}<p class="gco-muted">Three or more attacks use the cinematic Rapid Strike rule.</p>{{/if}}
           {{#if comparison.masteryUncertain}}<p class="gco-muted">Weapon Master coverage is unclear for this weapon. Choose Mastery applies if it is covered.</p>{{/if}}
         {{/if}}
+        {{#if comparison.deception}}
+          <div class="gco-compare-inputs">
+            <label>Defense penalty levels <input type="number" name="deception" min="1" step="1" value="{{comparison.deception}}" {{#unless editing}}disabled{{/unless}}></label>
+          </div>
+          <p class="gco-muted">Each level trades −2 skill for −1 defense. Effective skill must stay at 10 or higher.</p>
+        {{/if}}
+        {{#if comparison.dual}}
+          <div class="gco-compare-inputs">
+            <label>Dual-Weapon technique bonus <input type="number" name="dualTraining" min="0" max="4" step="1" value="{{comparison.dualTraining}}" {{#unless editing}}disabled{{/unless}}></label>
+            <label><input type="checkbox" name="dualSameTarget" {{#if comparison.dualSameTarget}}checked{{/if}} {{#unless editing}}disabled{{/unless}}> Both attacks target this foe</label>
+          </div>
+        {{/if}}
+        {{#if comparison.offHand}}
+          <div class="gco-compare-inputs">
+            <label><input type="checkbox" name="offHandTraining" {{#if comparison.offHandTraining}}checked{{/if}} {{#unless editing}}disabled{{/unless}}> Ignore off-hand penalty for this attack</label>
+          </div>
+        {{/if}}
+        {{#if comparison.committed}}
+          <div class="gco-compare-inputs">
+            <label><input type="checkbox" name="committedStep" {{#if comparison.committedStep}}checked{{/if}} {{#unless editing}}disabled{{/unless}}> Take a second Step at −2 to hit</label>
+          </div>
+          <p class="gco-muted">No retreat or defense with the attacking limb or weapon. Other active defenses are at −2.</p>
+        {{/if}}
+        {{#if comparison.rapidFire}}
+          <div class="gco-compare-inputs">
+            <label>Shots in volley <input type="number" name="shots" min="2" max="{{comparison.maxShots}}" step="1" value="{{comparison.shots}}" {{#unless editing}}disabled{{/unless}}></label>
+          </div>
+        {{/if}}
         {{#if comparison.optionReason}}<p class="gco-missing" role="status">{{comparison.optionReason}}</p>{{/if}}
         {{#if comparison.fpCost}}<p>Planned cost · <strong>{{comparison.fpCost}} FP</strong></p>{{/if}}
         {{#if comparison.fpShortfall}}<p class="gco-missing">The cost exceeds the FP on your sheet. Check fatigue effects in the Game Aid.</p>{{/if}}
@@ -164,37 +240,7 @@
     {{/if}}
     {{/if}}
 
-    {{#if targetPlan}}
-    <section class="gco-target-box" aria-label="Draft target">
-      <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if picker}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
-        <span class="gco-target-caption">Target</span>
-        {{#if target}}<strong>{{target.name}}</strong><span class="gco-distance">{{target.distanceText}}</span>
-        {{else}}<strong class="gco-missing">Target missing</strong>{{/if}}
-        <i class="fa-solid {{#if picker}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
-      </button>
-      <div id="gco-picker" class="gco-picker" {{#unless picker}}hidden{{/unless}}>
-        {{#if picker}}
-          <div class="gco-picker-heading"><span>Nearest first</span>
-            {{#if target}}<button type="button" class="gco-link" data-action="target" data-id="">Clear target</button>{{/if}}
-          </div>
-          <div class="gco-segments gco-filters" role="group" aria-label="Target disposition">
-            {{#each filters}}<button type="button" data-action="filter" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">{{label}}</button>{{/each}}
-          </div>
-          <ul class="gco-targets">
-            {{#each targets}}
-              <li><button type="button" data-action="target" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">
-                {{#if img}}<img src="{{img}}" alt="" width="28" height="28">{{/if}}
-                <span>{{name}}</span><small>{{distanceText}}</small>
-                {{#if selected}}<i class="fa-solid fa-check" aria-hidden="true"></i>{{/if}}
-              </button></li>
-            {{else}}
-              <li class="gco-muted">No visible tokens match this filter.</li>
-            {{/each}}
-          </ul>
-        {{/if}}
-      </div>
-    </section>
-    {{/if}}
+    {{#if targetPicker}}{{> gcoTargetPicker targetPicker}}{{/if}}
 
     <section class="gco-queue" aria-label="Queued movement">
       <div class="gco-queue-row">
@@ -255,9 +301,12 @@
                   <strong>{{#if weapon}}{{> gcoTerm weapon}}{{else}}No sheet attack{{/if}}</strong>
                   <p>{{> gcoTerm maneuver}}{{#each options}}{{#if @first}} · {{else}} + {{/if}}{{> gcoTerm this}}{{/each}}</p>
                   {{#if attacks}}<p>{{attacks}} attacks at −{{rapidPenalty}} each{{#if mastery}} · {{mastery}}{{/if}}. Odds are per attack.</p>{{/if}}
+                  {{#if dual}}<p>Two attacks. Odds and damage shown for this hand.</p>{{/if}}
+                  {{#if shots}}<p>{{shots}} shots · +{{volleyBonus}} to hit. Damage shown per projectile.</p>{{/if}}
+                  {{#if volleyDefense}}<p class="gco-muted">Use the Game Aid to resolve recoil, multiple hits, and defenses for this volley.</p>{{/if}}
                   {{#if fpCost}}<p>Planned cost · {{fpCost}} FP</p>{{/if}}
                   {{#if location}}<p>{{> gcoTerm location}} · DR {{armor}}{{#if effectiveDR}} · effective DR {{effectiveDR}}{{/if}}</p>{{/if}}
-                  {{#if damage}}<p>Sheet damage · {{damage}}{{#if mightyBonus}} · Mighty Blow +{{mightyBonus}}{{/if}}{{#if strongBonus}} · Strong +{{strongBonus}}{{/if}}{{#if halfDamage}} · half damage at this range{{/if}}</p>{{/if}}
+                  {{#if damage}}<p>Sheet damage · {{damage}}{{#if mightyBonus}} · Mighty Blow +{{mightyBonus}}{{/if}}{{#if strongBonus}} · Strong +{{strongBonus}}{{/if}}{{#if damagePenalty}} · −{{damagePenalty}} option penalty{{/if}}{{#if halfDamage}} · half damage at this range{{/if}}</p>{{/if}}
                   {{#if position}}<p>{{position}}</p>{{/if}}
                   <dl>
                     <div><dt>Effective skill</dt><dd>{{#if attackChance}}{{skill}}{{else}}—{{/if}}</dd></div>
@@ -271,7 +320,7 @@
                 </article>
               {{/each}}
             </div>
-            <p class="gco-muted">Averages assume a normal hit. Injury uses the damage-type multiplier. Use the Game Aid for hit-location injury effects and situational modifiers.</p>
+            <p class="gco-muted">Averages assume a normal hit. Apply attack options, FP costs, and situational modifiers when rolling in the Game Aid.</p>
           {{/if}}
         </div>
       </section>

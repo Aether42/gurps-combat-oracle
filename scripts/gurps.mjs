@@ -35,10 +35,22 @@ export function weaponManeuverReason(maneuver, attack) {
 }
 
 export const ATTACK_OPTIONS = [
-  { id: "rapid", label: "Rapid Strike" },
-  { id: "telegraphic", label: "Telegraphic Attack" },
-  { id: "mighty", label: "Mighty Blow", attackOnly: true, extraEffort: true },
-  { id: "flurry", label: "Flurry of Blows", extraEffort: true }
+  { id: "rapid", label: "Rapid Strike", kind: "melee", setting: "rapidStrike" },
+  { id: "telegraphic", label: "Telegraphic Attack", kind: "melee", setting: "telegraphic" },
+  { id: "deceptive", label: "Deceptive Attack", kind: "melee", setting: "deceptive" },
+  { id: "dual", label: "Dual-Weapon Attack", note: "Optional · Compare one hand at a time" },
+  { id: "offHand", label: "Off-Hand Attack" },
+  { id: "defensive", label: "Defensive Attack", kind: "melee", setting: "defensive", attackOnly: true, form: true, note: "Trade damage for a better defense" },
+  { id: "committedDetermined", label: "Committed Attack (Determined)", reference: "Committed Attack", kind: "melee", setting: "committedDetermined", attackOnly: true, form: true, note: "+2 skill" },
+  { id: "committedStrong", label: "Committed Attack (Strong)", reference: "Committed Attack", kind: "melee", setting: "committedStrong", attackOnly: true, form: true, note: "+1 damage" },
+  { id: "prediction", label: "Prediction Shot", kind: "ranged", note: "Optional · Reduces Dodge" },
+  { id: "popup", label: "Pop-Up Attack", kind: "ranged", setting: "popup", attackOnly: true, note: "From cover · No Aim" },
+  { id: "rapidFire", label: "Rapid Fire", kind: "ranged", note: "Single-projectile volleys" },
+  { id: "mighty", label: "Mighty Blow", kind: "melee", attackOnly: true, effort: "perAttack", note: "1 FP per attack" },
+  { id: "flurry", label: "Flurry of Blows", kind: "melee", effort: "perAttack", note: "1 FP per attack" },
+  { id: "giantStep", label: "Giant Step", attackOnly: true, effort: "perTurn", note: "1 FP · One extra Step" },
+  { id: "greatLunge", label: "Great Lunge", kind: "melee", effort: "perTurn", note: "1 FP · +1 reach" },
+  { id: "heroicCharge", label: "Heroic Charge", kind: "melee", effort: "perTurn", note: "1 FP · Move and Attack" }
 ];
 
 export const RAPID_MASTERY = [
@@ -52,23 +64,62 @@ export function readAttackChoices(value, legacyOption) {
   return {
     options: ATTACK_OPTIONS.filter(option => selected.includes(option.id)).map(option => option.id),
     rapidCount: Number.isSafeInteger(value?.rapidCount) && value.rapidCount >= 2 ? value.rapidCount : 2,
-    mastery: RAPID_MASTERY.some(entry => entry.id === value?.mastery) ? value.mastery : "auto"
+    mastery: RAPID_MASTERY.some(entry => entry.id === value?.mastery) ? value.mastery : "auto",
+    deception: Number.isSafeInteger(value?.deception) && value.deception > 0 ? value.deception : 1,
+    dualTraining: Number.isInteger(value?.dualTraining) && value.dualTraining >= 0 && value.dualTraining <= 4 ? value.dualTraining : 0,
+    dualSameTarget: value?.dualSameTarget !== false,
+    offHandTraining: value?.offHandTraining === true,
+    committedStep: value?.committedStep === true,
+    shots: Number.isSafeInteger(value?.shots) && value.shots >= 2 ? value.shots : 2
   };
+}
+
+export function attackOptionEnabled(option) {
+  const settings = globalThis.game?.settings;
+  return !option.setting || !settings?.settings?.has("gurps.combat.options")
+    || settings.get("gurps", "combat.options")?.options?.[option.setting] !== false;
+}
+
+export function maxRapidFireShots(attack) {
+  const rof = String(attack?.rof ?? "").trim();
+  return /^\d+$/.test(rof) ? Number(rof) : 0;
 }
 
 export function attackOptionsReason(attack, maneuver, choices) {
   const options = ATTACK_OPTIONS.filter(entry => choices.options.includes(entry.id));
   if (!options.length) return "";
-  if (attack?.kind !== "melee") return "These options require a melee attack.";
+  if (!attack) return "Choose a sheet attack.";
+  const disabled = options.find(option => !attackOptionEnabled(option));
+  if (disabled) return `${disabled.label} is disabled in the Game Aid’s Combat Options.`;
+  const mismatch = options.find(option => option.kind && option.kind !== attack.kind);
+  if (mismatch) return `The selected options require a ${mismatch.kind} attack.`;
   const requiresAttack = options.find(entry => entry.attackOnly);
   if (requiresAttack && maneuver !== "attack") return `${requiresAttack.label} requires the Attack maneuver.`;
   const maneuverReason = weaponManeuverReason(maneuver, attack);
   if (maneuverReason) return maneuverReason;
-  if (maneuver !== "attack" && !ALL_OUT_MELEE.includes(maneuver) && (choices.options.includes("rapid") || choices.options.includes("flurry"))) {
+  const has = id => choices.options.includes(id);
+  const form = options.find(entry => entry.form);
+  if (options.filter(entry => entry.form).length > 1) return "Choose one Committed or Defensive Attack form.";
+  if (options.filter(entry => entry.effort).length > 1) return "Offensive extra-effort options do not stack.";
+  if (has("mighty") && form) return "Mighty Blow requires a regular Attack.";
+  if (has("flurry") && !has("rapid")) return "Flurry of Blows requires Rapid Strike.";
+  if (maneuver !== "attack" && !ALL_OUT_MELEE.includes(maneuver) && has("rapid")) {
     return "Rapid Strike requires Attack or a melee All-Out Attack.";
   }
-  if (options.filter(entry => entry.extraEffort).length > 1) return "Choose Mighty Blow or Flurry of Blows. Extra-effort attack options do not stack.";
-  if (choices.options.includes("flurry") && !choices.options.includes("rapid")) return "Flurry of Blows requires Rapid Strike.";
+  if (has("deceptive") && has("telegraphic")) return "Deceptive and Telegraphic Attack cannot be combined.";
+  if (has("deceptive") && maneuver === "move_and_attack" && !has("heroicCharge")) return "Deceptive Attack requires the melee skill cap to be lifted.";
+  if (has("heroicCharge") && maneuver !== "move_and_attack") return "Heroic Charge requires Move and Attack.";
+  if (has("giantStep") && (form?.id.startsWith("committed") || has("popup"))) return "Giant Step requires a regular Attack or Defensive Attack.";
+  if (has("greatLunge") && (form?.id === "defensive" || !["attack", "move_and_attack"].includes(maneuver))) {
+    return "Great Lunge requires Attack, Committed Attack, or Move and Attack.";
+  }
+  if (has("popup") && /\b(?:(?!crossbow)\w*bow|sling)\b/i.test(attack.originalName || attack.name || "")) {
+    return "Pop-Up Attack requires a firearm, crossbow, or thrown weapon.";
+  }
+  if (has("dual") && has("rapid")) {
+    return "Dual-Weapon Attack uses its own attack sequence.";
+  }
+  if (has("rapidFire") && maxRapidFireShots(attack) < 2) return "Choose a weapon mode with a numeric Rate of Fire of at least 2.";
   return "";
 }
 
@@ -102,22 +153,41 @@ function rapidMastery(actor, attack) {
 
 export function attackOptionEffects(actor, attack, maneuver, choices) {
   const reason = attackOptionsReason(attack, maneuver, choices);
-  const rapid = choices.options.includes("rapid");
-  const mighty = choices.options.includes("mighty");
-  const flurry = choices.options.includes("flurry");
-  const telegraphic = choices.options.includes("telegraphic");
-  const attacks = rapid ? choices.rapidCount : 1;
+  const has = id => choices.options.includes(id);
+  const rapid = has("rapid");
+  const mighty = has("mighty");
+  const flurry = has("flurry");
+  const telegraphic = has("telegraphic");
+  const dual = has("dual");
+  const committed = has("committedDetermined") || has("committedStrong");
+  const attacks = rapid ? choices.rapidCount : dual ? 2 : 1;
   const mastery = !rapid || choices.mastery === "full" ? null
     : choices.mastery === "half" ? "Mastery applies" : rapidMastery(actor, attack);
   const mastered = mastery && mastery !== "uncertain";
   const perExtraAttack = mastered ? 3 : 6;
-  const rapidPenalty = Math.floor((attacks - 1) * perExtraAttack / (flurry ? 2 : 1));
-  const fpCost = mighty || flurry ? attacks : 0;
+  const rapidPenalty = rapid ? Math.floor((attacks - 1) * perExtraAttack / (flurry ? 2 : 1)) : 0;
+  const fpCost = mighty || flurry ? attacks : Number(has("giantStep") || has("greatLunge") || has("heroicCharge"));
+  const deceptive = has("deceptive") || has("prediction") ? choices.deception : 0;
+  const shots = has("rapidFire") ? Math.min(choices.shots, maxRapidFireShots(attack)) : null;
+  const volleyBonus = shots >= 50 ? 6 + Math.floor(Math.log2(shots / 50))
+    : [5, 9, 13, 17, 25].filter(threshold => shots >= threshold).length;
+  const offHand = has("offHand") && !choices.offHandTraining && ![...sheetEntries(actor?.system?.ads, "ads")]
+    .some(([, trait]) => trait.disabled !== true && trait.enabled !== false
+      && /^ambidexterity\b/i.test(trait.originalName || trait.name || ""));
+  const criticalSkillModifier = volleyBonus - rapidPenalty - 2 * deceptive - (has("popup") ? 2 : 0)
+    - (dual ? 4 - choices.dualTraining : 0) - (offHand ? 4 : 0)
+    + (has("committedDetermined") ? 2 : 0) - (committed && choices.committedStep ? 2 : 0);
   return {
-    reason, attacks, rapidPenalty, fpCost, mighty, mastery,
+    reason, attacks, rapid, dual, rapidPenalty, fpCost, mighty, mastery, volleyBonus, shots,
     fpAvailable: number(actor?.system?.FP?.value),
-    skillModifier: (telegraphic ? 4 : 0) - rapidPenalty, criticalSkillModifier: -rapidPenalty,
-    defenseBonus: telegraphic ? 2 : 0
+    skillModifier: criticalSkillModifier + (telegraphic ? 4 : 0), criticalSkillModifier,
+    defenseBonus: (telegraphic ? 2 : 0) - (has("deceptive") ? deceptive : 0) - (dual && choices.dualSameTarget ? 1 : 0),
+    dodgeBonus: has("prediction") ? -deceptive : 0,
+    minimumSkill: deceptive ? 10 : null,
+    heroicCharge: has("heroicCharge"), extendedReach: has("greatLunge") ? 1 : 0,
+    extraStep: has("giantStep") || (committed && choices.committedStep),
+    defensive: has("defensive"), committedStrong: has("committedStrong"),
+    lungeSwing: has("greatLunge") && (/\bsw(?:ing)?\b/i.test(attack?.mode ?? "") || /^sw/i.test(attack?.damage ?? ""))
   };
 }
 
@@ -154,6 +224,8 @@ export function getAttacks(actor) {
         id,
         name: entry.name,
         originalName: entry.originalName,
+        mode: entry.mode,
+        rof: entry.rof,
         label: entry.mode ? `${entry.name} (${entry.mode})` : entry.name,
         kind,
         level: number(entry.level) ?? number(entry.import),
@@ -176,11 +248,13 @@ export function getSpells(actor) {
   const ids = new Set();
   for (const [path, entry] of sheetEntries(actor.system?.spells, "spells")) {
     const name = spellText(entry.name);
+    const originalName = spellText(entry.originalName);
+    const college = spellText(entry.college);
     const level = number(entry.level) ?? number(entry.import);
     const castingDetails = [
       ["Casting time", entry.casttime], ["Duration", entry.duration],
       ["Casting cost", entry.cost], ["Maintenance cost", entry.maintain],
-      ["Class", entry.class], ["College", entry.college], ["Resistance", entry.resist]
+      ["Class", entry.class], ["College", college], ["Resistance", entry.resist]
     ].map(([label, value]) => ({ label, value: spellText(value) })).filter(detail => detail.value);
     const hasChildren = Object.keys(entry.contains ?? {}).length || Object.keys(entry.collapsed ?? {}).length;
     if (!name || entry.type === "spell_container" || (hasChildren && !(level > 0) && !castingDetails.length)) continue;
@@ -188,9 +262,11 @@ export function getSpells(actor) {
     const uuid = spellText(entry.uuid);
     const id = uuid && !ids.has(uuid) ? uuid : path;
     ids.add(id);
+    const spellName = originalName || name;
+    const healing = !/^steal\b/i.test(spellName) && (college.split(/[,;/|&]|\band\b/i)
+      .some(value => /^healing(?: college)?$/i.test(value.trim())) || /^(?:minor|major|great|instant|mass) healing\b/i.test(spellName));
     spells.push({
-      id, path, label: name,
-      originalName: spellText(entry.originalName), details: castingDetails,
+      id, path, label: name, originalName, healing, details: castingDetails,
       notes: spellText(entry.notes), pageReference: spellText(entry.pageref)
     });
   }
@@ -298,7 +374,7 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier, eff
   if (effects.reason) return null;
   let maneuverModifier = maneuver === "aoa_determined" ? 4 : RANGED_MANEUVERS.includes(maneuver) ? 1 : 0;
   if (maneuver === "aoa_ranged" && usesOnTarget()) maneuverModifier = 2;
-  const moving = maneuver === "move_and_attack";
+  const moving = maneuver === "move_and_attack" && !effects.heroicCharge;
   if (moving && attack.kind === "melee") maneuverModifier = -4;
   if (moving && attack.kind === "ranged") {
     if (attack.bulk === null) return null;
@@ -308,10 +384,11 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier, eff
   const base = attack.level + location.penalty + rangeModifier + maneuverModifier;
   const skill = Math.min(cap, base + (effects.skillModifier ?? 0));
   const criticalSkill = Math.min(cap, base + (effects.criticalSkillModifier ?? 0));
+  if (effects.minimumSkill && skill < effects.minimumSkill) return null;
   const criticalLimit = criticalSkill >= 16 ? 6 : criticalSkill >= 15 ? 5 : 4;
   return {
     skill, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
-    defenseBonus: effects.defenseBonus ?? 0, rangeModifier, maneuverModifier, cap
+    defenseBonus: effects.defenseBonus ?? 0, dodgeBonus: effects.dodgeBonus ?? 0, rangeModifier, maneuverModifier, cap
   };
 }
 
