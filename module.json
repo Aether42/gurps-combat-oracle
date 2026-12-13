@@ -1,0 +1,22 @@
+{
+  "id": "gurps-combat-oracle",
+  "title": "GURPS Combat Oracle",
+  "description": "Prepare your next GURPS combat turn and compare attack rolls while combat is underway.",
+  "version": "0.1.0-dev.1",
+  "compatibility": {
+    "minimum": "13.351",
+    "maximum": "14",
+    "verified": "14.370"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "gurps",
+        "type": "system",
+        "compatibility": { "minimum": "0.18.27", "verified": "0.18.27" }
+      }
+    ]
+  },
+  "esmodules": ["scripts/planner.mjs"],
+  "styles": ["styles/planner.css"]
+}

@@ -1,0 +1,108 @@
+<section class="gco-planner">
+  {{#if emptyMessage}}
+    <p class="gco-empty">{{emptyMessage}}</p>
+  {{else}}
+    <header class="gco-character">
+      {{#if portrait}}<img src="{{portrait}}" alt="" height="40" width="40">{{/if}}
+      <div><h2>{{actorName}}</h2><span class="gco-muted">Current maneuver · {{current}}</span></div>
+    </header>
+
+    <div class="gco-segments" role="group" aria-label="Planner view">
+      <button type="button" data-action="view" data-view="basic" aria-pressed="{{#if advanced}}false{{else}}true{{/if}}">Basic</button>
+      <button type="button" data-action="view" data-view="advanced" aria-pressed="{{#if advanced}}true{{else}}false{{/if}}">Advanced</button>
+    </div>
+
+    {{#if advanced}}
+      <div class="gco-fields">
+        <label>Maneuver <select name="maneuver" {{#unless editing}}disabled{{/unless}}>
+          {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+        <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
+          <option value="">{{#if attacks}}Choose a sheet attack{{else}}No sheet attacks{{/if}}</option>
+          {{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+        <label>Hit location <select name="location" {{#unless editing}}disabled{{/unless}}>
+          {{#if locationMissing}}<option value="" selected disabled>Choose a hit location</option>{{/if}}
+          {{#each locations}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select></label>
+      </div>
+    {{else}}
+      <div class="gco-intent"><span class="gco-muted">Intent</span><strong>Close in and attack</strong></div>
+      <div class="gco-comparison" role="group" aria-label="Draft maneuver">
+        {{#each maneuvers}}
+          <button type="button" data-action="maneuver" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}" {{#unless ../editing}}disabled{{/unless}}>
+            <strong>{{label}}</strong><span>{{movement}}</span>
+            {{#if probability}}<small>{{summary}}</small>{{else}}
+              {{#if ../attack}}{{#if ../target}}<small>{{reason}}</small>{{else}}<small>{{tradeoff}}</small>{{/if}}
+              {{else}}<small>{{tradeoff}}</small>{{/if}}
+            {{/if}}
+          </button>
+        {{/each}}
+      </div>
+    {{/if}}
+
+    <section class="gco-target-box" aria-label="Draft target">
+      <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if picker}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
+        <span class="gco-target-caption">Target</span>
+        {{#if target}}<strong>{{target.name}}</strong><span class="gco-distance">{{target.distanceText}}</span>
+        {{else}}<strong class="gco-missing">Target missing</strong>{{/if}}
+        <i class="fa-solid {{#if picker}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
+      </button>
+      <div id="gco-picker" class="gco-picker" {{#unless picker}}hidden{{/unless}}>
+        {{#if picker}}
+          <div class="gco-picker-heading"><span>Nearest first</span>
+            {{#if target}}<button type="button" class="gco-link" data-action="target" data-id="">Clear target</button>{{/if}}
+          </div>
+          <div class="gco-segments gco-filters" role="group" aria-label="Target disposition">
+            {{#each filters}}<button type="button" data-action="filter" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">{{label}}</button>{{/each}}
+          </div>
+          <ul class="gco-targets">
+            {{#each targets}}
+              <li><button type="button" data-action="target" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">
+                {{#if img}}<img src="{{img}}" alt="" width="28" height="28">{{/if}}
+                <span>{{name}}</span><small>{{distanceText}}</small>
+                {{#if selected}}<i class="fa-solid fa-check" aria-hidden="true"></i>{{/if}}
+              </button></li>
+            {{else}}
+              <li class="gco-muted">No visible tokens match this filter.</li>
+            {{/each}}
+          </ul>
+        {{/if}}
+      </div>
+    </section>
+
+    {{#if selected.route}}
+      <div class="gco-route">
+        <canvas width="260" height="140" role="img" aria-label="{{gridName}} grid showing the suggested approach"></canvas>
+        <div><strong>Suggested approach · {{selected.routeDistance}}</strong>
+          <span class="gco-muted">{{target.distanceText}} now · {{selected.routeRemaining}} after approach</span></div>
+      </div>
+    {{/if}}
+
+    {{#if advanced}}
+      <section class="gco-preview" aria-label="Attack roll preview">
+        <h3>{{#if selected.route}}Attack roll after approach{{else}}Attack roll at current position{{/if}}</h3>
+        {{#if selected.probability}}
+          <div class="gco-stats">
+            <div><strong>{{selected.skill}}</strong><span>Effective skill</span></div>
+            <div><strong>{{selected.probability}}</strong><span>Attack roll succeeds</span></div>
+          </div>
+          <p class="gco-muted">Uses sheet skill, maneuver, hit location, and applicable range penalty. Apply other situational modifiers when rolling.</p>
+        {{else}}<p class="gco-muted">{{selected.reason}}</p>{{/if}}
+        {{#if attack.damage}}<p class="gco-damage">Sheet damage · {{attack.damage}}</p>{{/if}}
+      </section>
+    {{/if}}
+
+    {{#if confirming}}
+      <section class="gco-confirm" aria-label="Confirm maneuver">
+        <p>Apply <strong>{{selected.label}}</strong> to <strong>{{actorName}}</strong>? Move and roll from the usual Foundry controls.</p>
+        <div><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">Confirm maneuver</button></div>
+      </section>
+    {{else}}
+      <footer class="gco-footer">
+        <span class="gco-muted" role="status">{{status}}</span>
+        <button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>Use plan</button>
+      </footer>
+    {{/if}}
+  {{/if}}
+</section>
