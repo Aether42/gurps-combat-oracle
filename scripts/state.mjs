@@ -41,6 +41,7 @@ export function canUsePlan(combat, combatant, token, maneuverAvailable) {
 export class Drafts {
   #drafts = new Map();
   #unsaved = new Set();
+  #saved = new Set();
 
   get(key) {
     if (!this.#drafts.has(key)) {
@@ -50,6 +51,7 @@ export class Drafts {
       } catch {
         data = null;
       }
+      if (data && typeof data === "object") this.#saved.add(key);
       const draft = newDraft();
       for (const field of ["attackId", "targetId", "locationId", "spellId", "spellTargetId", "feintSkill", "posture"]) {
         if (typeof data?.[field] === "string") draft[field] = data[field];
@@ -72,6 +74,7 @@ export class Drafts {
     const draft = Object.assign(this.get(key), patch);
     try {
       localStorage.setItem(key, JSON.stringify(draft));
+      this.#saved.add(key);
       this.#unsaved.delete(key);
     } catch {
       this.#unsaved.add(key);
@@ -79,6 +82,7 @@ export class Drafts {
   }
 
   status(key) {
-    return this.#unsaved.has(key) ? "Draft saved for this session" : "Draft saved locally";
+    if (this.#unsaved.has(key)) return "Draft saved for this session";
+    return this.#saved.has(key) ? "Draft saved locally" : "New draft";
   }
 }

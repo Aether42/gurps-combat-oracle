@@ -2,6 +2,18 @@ import { MODULE_ID } from "./state.mjs";
 
 const READINESS_FLAG = "ready";
 
+export function canAdvanceTurn(combat, user) {
+  return typeof combat.nextTurn === "function"
+    && combat.canUserModify(user, "update", { round: combat.round, turn: combat.turn });
+}
+
+export async function advanceTurn(combat) {
+  const { round, turn } = combat;
+  await combat.nextTurn();
+  // A Foundry hook can cancel an update without throwing.
+  if (combat.round === round && combat.turn === turn) throw new Error("Turn did not advance");
+}
+
 export function isReady(combatant) {
   return combatant.getFlag(MODULE_ID, READINESS_FLAG) === true;
 }

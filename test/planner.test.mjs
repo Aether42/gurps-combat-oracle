@@ -352,6 +352,8 @@ test("drafts restore independently and continue in memory if storage is unavaila
   const drafts = new Drafts();
   drafts.update("first", { targetId: "guard", maneuver: "move_and_attack" });
   assert.equal(drafts.get("second").targetId, "");
+  assert.equal(drafts.status("second"), "New draft");
+  assert.equal(drafts.status("first"), "Draft saved locally");
   assert.equal(new Drafts().get("first").targetId, "guard");
   localStorage.setItem = () => { throw new Error("storage blocked"); };
   drafts.update("first", { targetId: "brigand" });

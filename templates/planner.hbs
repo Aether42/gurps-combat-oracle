@@ -25,7 +25,7 @@
       <span class="gco-target-caption">Target</span>
       {{#if target}}<strong>{{target.name}}</strong><span class="gco-distance">{{target.distanceText}}</span>
       {{else}}{{#if missing}}<strong class="gco-missing">Target unavailable</strong>
-        {{else}}<strong {{#unless optional}}class="gco-missing"{{/unless}}>{{emptyLabel}}</strong>{{/if}}
+        {{else}}<strong>Choose a target</strong>{{/if}}
       {{/if}}
       <i class="fa-solid {{#if open}}fa-chevron-up{{else}}fa-chevron-down{{/if}}" aria-hidden="true"></i>
     </button>
@@ -57,13 +57,17 @@
   {{#if emptyMessage}}
     <p class="gco-empty">{{emptyMessage}}</p>
   {{else}}
+    <div class="gco-phase" data-tone="{{phase.tone}}" role="status">
+      <strong>{{phase.label}}</strong><span class="gco-muted">{{saveStatus}}</span>
+    </div>
+    <div class="gco-body">
     <header class="gco-character">
       {{#if portrait}}<img src="{{portrait}}" alt="" height="40" width="40">{{/if}}
       <div><h2>{{actorName}}</h2><span class="gco-muted">Current maneuver · {{> gcoTerm current}}</span></div>
       {{#if showReadiness}}
         <button type="button" class="gco-readiness-button" data-action="toggleReadiness"
                 aria-label="Ready for my turn" aria-pressed="{{#if ready}}true{{else}}false{{/if}}"
-                data-tooltip="{{#if ready}}Mark Unready{{else}}Mark Ready{{/if}}" {{#unless canSetReadiness}}disabled{{/unless}}>
+                data-tooltip="{{#if ready}}Mark Unready{{else}}Mark Ready{{/if}} · Shares readiness only" {{#unless canSetReadiness}}disabled{{/unless}}>
           <span class="gco-readiness-mark" data-ready="{{#if ready}}true{{else}}false{{/if}}" aria-hidden="true"></span>
           {{#if ready}}Ready{{else}}Unready{{/if}}
         </button>
@@ -159,7 +163,7 @@
         {{#each basicOptions}}
           <button type="button" data-action="maneuver" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}" {{#unless ../maneuverEditing}}disabled{{/unless}}>
             <strong>{{label}}</strong><span>{{movement}}</span>
-            {{#if probability}}<small>{{summary}}</small>{{else}}
+            {{#if probability}}<small>{{#if canForecastEndpoint}}Queued endpoint · {{else}}{{#if route}}After approach · {{/if}}{{/if}}{{summary}}</small>{{else}}
               {{#if ../attack}}{{#if ../target}}<small>{{reason}}</small>{{else}}<small>{{tradeoff}}</small>{{/if}}
               {{else}}<small>{{tradeoff}}</small>{{/if}}
             {{/if}}
@@ -269,7 +273,7 @@
       <div class="gco-route">
         <canvas width="260" height="140" role="img" aria-label="{{gridName}} grid showing the suggested approach"></canvas>
         <div><strong>Suggested approach · {{selected.routeDistance}}</strong>
-          <span class="gco-muted">{{target.distanceText}} now · {{selected.routeRemaining}} after approach</span></div>
+          <span class="gco-muted">{{target.distanceText}} now · {{selected.routeRemaining}} after approach</span><p>Preview only. Use Plot path to queue a move.</p></div>
       </div>
     {{/if}}
 
@@ -328,26 +332,42 @@
 
     {{#if rules}}{{> gcoRuleLinks rules}}{{/if}}
 
+    </div>
+    <div class="gco-dock">
     {{#if confirming}}
       <section class="gco-confirm" aria-label="Confirm maneuver">
-        <p>Apply <strong>{{selected.label}}</strong> to <strong>{{actorName}}</strong>?</p>
-        <div><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">Confirm maneuver</button></div>
+        <strong>{{actorName}} · {{selected.label}}</strong>
+        <div class="gco-summary">{{#each summary}}<p>{{this}}</p>{{/each}}</div>
+        <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
+        {{#if recipient}}<p class="gco-muted">Plan whisper · {{recipient}}</p>{{/if}}
+        <div class="gco-confirm-actions"><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">Confirm maneuver</button></div>
       </section>
     {{else}}
       <footer class="gco-footer">
         <span class="gco-muted" role="status">{{status}}</span>
-        <button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>{{#if confirmed}}Plan applied{{else}}Use plan{{/if}}</button>
+        {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
       </footer>
+    {{#if attackPlan}}
+      <div class="gco-forecast">
+        {{#if forecastLabel}}<strong>{{forecastLabel}}</strong>
+          <p class="gco-muted">{{details.breakdown}}</p>
+        {{else}}{{#unless confirmed}}<p>{{selected.reason}}</p>{{/unless}}{{/if}}
+        {{#if details.options}}<p class="gco-missing">{{#if details.invalid}}Review in Advanced{{else}}Apply in Game Aid{{/if}} · {{details.options}}</p>{{/if}}
+        {{#if details.shortfall}}<p class="gco-missing">Planned cost exceeds available FP.</p>{{/if}}
+        {{#if confirmed}}<p class="gco-muted">GCO sends the location penalty. Check other modifiers in Game Aid.</p>{{/if}}
+      </div>
     {{/if}}
     <section class="gco-execute" aria-label="Execute plan">
       <div class="gco-action-row">
-        {{#if showMove}}<button type="button" data-action="move" {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}
+        {{#if showMove}}<button type="button" class="{{#if canMove}}gco-primary{{/if}}" data-action="move" {{#if moveHint}}title="{{moveHint}}"{{/if}} {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}
         {{#each buttons}}
-          <button type="button" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
+          <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
         {{/each}}
-        <button type="button" class="gco-end-turn" data-action="endTurn" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
+        <button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="Advance initiative in the Combat Tracker" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
       </div>
       {{#if executionHint}}<p class="gco-muted">{{executionHint}}</p>{{/if}}
     </section>
+    {{/if}}
+    </div>
   {{/if}}
 </section>
