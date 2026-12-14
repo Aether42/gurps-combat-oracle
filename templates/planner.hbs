@@ -338,13 +338,26 @@
       <section class="gco-confirm" aria-label="Confirm maneuver">
         <strong>{{actorName}} · {{selected.label}}</strong>
         <div class="gco-summary">{{#each summary}}<p>{{this}}</p>{{/each}}</div>
-        <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
+        {{#if offerAuto}}
+          <label class="gco-auto"><input type="checkbox" name="autoExecute" {{#if automatic}}checked{{/if}}> Execute automatically</label>
+        {{/if}}
+        {{#if paused}}
+          <p>Paused. Confirm now, then use the action buttons after play resumes.</p>
+        {{else if automatic}}
+          {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
+          {{else if selected.route}}<p>No move queued. Use Keep editing → Plot path to move first.</p>{{/if}}
+          {{#if autoAttack}}<p>Start one Game Aid attack if in range. Check modifiers in the Game Aid. Damage and End turn stay manual.</p>
+          {{else}}<p>Use the action buttons after movement.</p>{{/if}}
+        {{else}}
+          <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
+        {{/if}}
         {{#if recipient}}<p class="gco-muted">Plan whisper · {{recipient}}</p>{{/if}}
-        <div class="gco-confirm-actions"><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">Confirm maneuver</button></div>
+        <div class="gco-confirm-actions"><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">{{#if paused}}Confirm maneuver{{else if automatic}}Execute plan{{else}}Confirm maneuver{{/if}}</button></div>
       </section>
     {{else}}
       <footer class="gco-footer">
         <span class="gco-muted" role="status">{{status}}</span>
+        {{#if restore}}<button type="button" data-action="restore">Restore maneuver</button>{{/if}}
         {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
       </footer>
     {{#if attackPlan}}
@@ -363,9 +376,10 @@
         {{#each buttons}}
           <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
         {{/each}}
-        <button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="Advance initiative in the Combat Tracker" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
+        <button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
       </div>
-      {{#if executionHint}}<p class="gco-muted">{{executionHint}}</p>{{/if}}
+      {{#if executionHint}}<p class="gco-muted" role="status">{{executionHint}}</p>{{/if}}
+      {{#each blockers}}<p class="gco-muted">{{label}} · {{reason}}</p>{{/each}}
     </section>
     {{/if}}
     </div>

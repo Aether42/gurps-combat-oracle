@@ -229,6 +229,7 @@
 .gco-attack-card dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; border-top: 1px solid var(--gco-edge); padding: 3px 0; }
 .gco-attack-card dd { margin: 0; font-weight: 700; color: var(--gco-accent); }
 .gco-confirm { min-height: 0; }
+.gco-confirm .gco-auto { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
 .gco-summary { overflow: auto; max-height: 22vh; }
 .gco-confirm > strong { color: var(--gco-accent); }
 .gco-footer { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
