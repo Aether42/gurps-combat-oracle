@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.15
+## First turn in dev.16
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -32,7 +32,17 @@ The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grap
 1. Choose **Attack → Grappling** in either view and select a visible opponent. The **Grapple** shortcut opens the action panel. Turning Grappling off restores the regular attack options.
 2. Choose **Grapple**, **Judo Throw**, **Takedown**, **Pin**, **Break Free** or **Arm Lock**. Review the relevant rule links or use the listed topics if GRL is unavailable. Martial Arts includes Basic references. Technical Grappling includes control point and contest references.
 3. Check the suggested sheet entry or choose a skill, ST or DX. For example, Judo Throw suggests the named technique when available, then Judo. Enter the signed adjustment agreed at the table, excluding modifiers already supplied by the Game Aid. Changing the action clears the previous modifier. The percentage estimates your own roll before bucket and tagged effects. It does not predict winning a contest.
-4. Review eligibility and distance with the GM. **Execute plan** plays queued movement and opens one Game Aid check for your character. For a separate roll button, clear **Execute automatically** before confirming. Opposing rolls, ongoing grapples, control points, damage and other effects remain table-managed.
+4. Review eligibility and distance with the GM. **Execute plan** plays queued movement and opens one Game Aid check for your character. For a separate roll button, clear **Execute automatically** before confirming. Resolve opposing rolls, damage and effects at the table.
+
+### Active grapples
+
+After the table confirms a hold, select **Attack → Grappling → Grapple**, choose a visible opponent in the encounter and click **Record grapple**. Rolling alone never creates or removes a hold. Both participants see **Active grapples** across turns, maneuver changes and reloads. Each holder can track multiple opponents, including mutual holds.
+
+- **Plan follow-up** opens the action selector for that opponent. **Plan Break Free** selects the holder and Break Free. These shortcuts edit the draft before confirmation and reset the grappling check and modifier.
+- In **Technical Grappling**, use **+1**, **−1**, or enter a nonnegative whole number and click **Set**. Each direction has its own control point total. Switching rulesets hides the totals and preserves them. Apply agreed roll modifiers manually.
+- The holder’s owner or GM can edit points and click **Release** when the hold ends, including after a successful escape. Zero points leaves the record active.
+
+Records are shared encounter data stored as flags on the holding combatant. Only visible pairs appear in the planner. Removing a combatant removes its links from view. A new encounter starts empty.
 
 ### Multi-step plans for bows
 

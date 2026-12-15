@@ -95,6 +95,34 @@
       {{/if}}
     </header>
 
+    {{#if holds.rows.length}}
+      <section class="gco-grapple" data-section="holds" aria-label="Active grapples" tabindex="-1">
+        <h3>Active grapples</h3>
+        {{#each holds.rows}}
+          <div class="gco-hold">
+            <div><strong>{{#if incoming}}Held by{{else}}Holding{{/if}} {{name}}</strong>
+              <small class="gco-muted">{{#if round}}since round {{round}}{{else}}before round 1{{/if}}</small></div>
+            {{#if ../technical}}
+              {{#if editable}}
+                <div class="gco-points">
+                  <label>CP <input type="number" value="{{points}}" min="0" step="1" aria-label="Control points for {{name}}" {{#unless ../holdEditing}}disabled{{/unless}}></label>
+                  <button type="button" data-action="hold" data-operation="set" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../holdEditing}}disabled{{/unless}}>Set</button>
+                  <button type="button" data-action="hold" data-operation="subtract" data-id="{{id}}" data-revision="{{revision}}" {{#unless points}}disabled{{/unless}} {{#unless ../holdEditing}}disabled{{/unless}}>−1</button>
+                  <button type="button" data-action="hold" data-operation="add" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../holdEditing}}disabled{{/unless}}>+1</button>
+                </div>
+              {{else}}<strong>{{points}} CP</strong>{{/if}}
+            {{/if}}
+            <div class="gco-hold-actions">
+              {{#if ../maneuverEditing}}<button type="button" data-action="planHold" data-id="{{id}}">{{#if incoming}}Plan Break Free{{else}}Plan follow-up{{/if}}</button>{{/if}}
+              {{#if editable}}
+                <button type="button" data-action="hold" data-operation="release" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../holdEditing}}disabled{{/unless}}>Release</button>
+              {{else}}<small class="gco-muted">The holder or GM can release this grapple.</small>{{/if}}
+            </div>
+          </div>
+        {{/each}}
+      </section>
+    {{/if}}
+
     <div class="gco-fields" data-section="plan" tabindex="-1">
       <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
         {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if unavailable}}disabled{{/if}}>{{#if unavailable}}Choose an available maneuver{{else}}{{label}}{{/if}}</option>{{/each}}
@@ -232,7 +260,17 @@
           <label>Modifier<input type="number" step="1" name="grappleModifier" value="{{grapple.modifier}}" {{#unless editing}}disabled{{/unless}}></label>
         </div>
         <p>{{grapple.prompt}}</p>
-        {{#if grapple.technical}}<p class="gco-muted">Track control points at the table. Include any agreed adjustment once.</p>{{/if}}
+        {{#if recordingGrapple}}
+          {{#if holds.candidate}}
+            <p class="gco-muted">Record a new hold only after the table confirms it.</p>
+            <button type="button" data-action="hold" data-operation="start" data-id="{{holds.candidate.id}}" {{#unless holdEditing}}disabled{{/unless}}>Record grapple · {{holds.candidate.name}}</button>
+          {{else if holds.recorded}}
+            <p class="gco-muted">Already holding {{target.name}}. Manage this hold under Active grapples.</p>
+          {{else if target}}
+            <p class="gco-muted">Recording a hold requires two visible combatants in this encounter and permission to edit the holder.</p>
+          {{/if}}
+        {{/if}}
+        {{#if grapple.technical}}<p class="gco-muted">Update control points under Active grapples. Enter agreed modifiers separately.</p>{{/if}}
         <p class="gco-muted">Check eligibility and distance with the GM. Enter only modifiers missing from the Game Aid.</p>
         {{#if grapple.lookup}}
           <div class="gco-grapple-links"><strong>Rules</strong>{{#each grapple.references}}<span>{{> gcoTerm this}} <small>{{pages}}</small></span>{{/each}}</div>

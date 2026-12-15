@@ -2,6 +2,7 @@ import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-di
 import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
 import { preparation, updatePreparation } from "./preparation.mjs";
 import { GRAPPLING_CHOICES, grapplePlan, isGrappling, readGrappling } from "./grappling.mjs";
+import { changeHold, grappleState } from "./grapple-state.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   maxRapidFireShots, rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
@@ -261,6 +262,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       prepRoll: TurnPlanner.#rollPreparation,
       prepOverride: TurnPlanner.#overridePreparation,
       grappleRoll: TurnPlanner.#grappleRoll,
+      hold: TurnPlanner.#hold,
+      planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
       toggleSpells: TurnPlanner.#toggleSpells,
       toggleComparison: TurnPlanner.#toggleComparison,
@@ -304,6 +307,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #pickerKey = null;
   #lastControlledId = null;
   #renderedKey = null;
+  #savingHold = false;
   #confirmation = null;
   #automatic = true;
   #applied = new Map();
@@ -668,6 +672,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       key, turn, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
       navigation, prep, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
+      holds: grappleState(model, game.user.isGM),
+      recordingGrapple: grapple && draft.grappling.action === "grapple",
+      technical: game.settings.get(MODULE_ID, GRAPPLING_RULESET) === "technical",
+      holdEditing: !this.#busy && !this.#savingHold,
       suggestion: suggestion && JSON.stringify(suggestion),
       current, draftRule, attackRule, locationRule, attackPlan, rules,
       progress: maneuverProgress(combat, token, currentManeuver),
@@ -835,6 +843,39 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (["dualSameTarget", "offHandTraining", "committedStep"].includes(name)) choices[name] = checked;
     if (name === "rapidMastery") choices.mastery = value;
     this.#update({ attackChoices: readAttackChoices(choices) });
+  }
+
+  static #planHold(_event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || this.#busy || this.#confirmedManeuver(model)) return;
+    const row = grappleState(model, game.user.isGM).rows.find(item => item.id === button.dataset.id);
+    if (!row) return;
+    this.#pickerKey = null;
+    this.#focusSection = "attack";
+    this.#update({ maneuver: "attack", targetId: row.targetId, locationId: "Torso",
+      grapplingEnabled: true, grappling: readGrappling({ action: row.incoming ? "escape" : "grapple" }) });
+  }
+
+  static async #hold(_event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || this.#busy || this.#savingHold) return;
+    const { operation } = button.dataset;
+    if (operation === "start" && (!isGrappling(model.draft) || model.draft.grappling.action !== "grapple")) return;
+    const value = operation === "set" ? button.closest(".gco-hold").querySelector("input").value : null;
+    this.#savingHold = true;
+    try {
+      const technical = game.settings.get(MODULE_ID, GRAPPLING_RULESET) === "technical";
+      const saved = await changeHold(model, game.user, technical, button.dataset, value);
+      if (!saved) ui.notifications?.warn(operation === "set" ? "Check the hold and enter whole control points of zero or more."
+        : "Grapple unchanged. Check the current hold and permissions.");
+      else if (operation === "start" && this.#selection().key === model.key) this.#focusSection = "holds";
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Grapple update failed", error);
+      ui.notifications?.warn("Could not save the grapple. Ask the GM to check combatant permissions.");
+    } finally {
+      this.#savingHold = false;
+      void this.render();
+    }
   }
 
   static #toggleReadiness(_event, button) {
@@ -1575,7 +1616,7 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, GRAPPLING_RULESET, {
     name: "Grappling ruleset", scope: "world", config: true, type: String, restricted: true,
     choices: GRAPPLING_CHOICES, default: "basic",
-    hint: "Choose the rules references shown in the grappling planner. Resolve opposing rolls and effects at the table.",
+    hint: "Choose grappling references. Technical Grappling also shows control points. Resolve opposing rolls and effects at the table.",
     onChange: () => planner?.refresh()
   });
   game.settings.register(MODULE_ID, PLAN_WHISPER, {

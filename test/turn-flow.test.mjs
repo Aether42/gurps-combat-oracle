@@ -99,6 +99,113 @@ async function setupJudo() {
   return world;
 }
 
+async function setupHolds() {
+  const world = await setupJudo();
+  const { combat, guard, planner, action } = world;
+  const pc = combat.combatant;
+  const foe = { id: "foe", token: { object: guard } };
+  combat.combatants.contents.push(foe);
+  for (const actor of [pc, foe]) {
+    actor.flags = {};
+    actor.getFlag = function (_, key) { return this.flags[key]; };
+    actor.setFlag = function (_, key, value) { this.flags[key] = value; };
+    actor.unsetFlag = function (_, key) { delete this.flags[key]; };
+  }
+  const get = game.settings.get;
+  world.rules = "technical";
+  game.settings.get = (scope, key) => key === "grapplingRuleset" ? world.rules : get(scope, key);
+  const holds = async () => (await planner._prepareContext()).holds;
+  const hold = (operation, { id, revision }, value) => action("hold", {
+    dataset: { id, revision, operation }, closest: () => ({ querySelector: () => ({ value }) })
+  });
+  return Object.assign(world, { pc, foe, holds, hold });
+}
+
+test("recorded holds survive rounds, document reload, plan changes and switching rulesets", async () => {
+  const world = await setupHolds();
+  const { hold, holds, combat, pc, chooseManeuver, action, planner } = world;
+  const candidate = (await holds()).candidate;
+  await hold("start", candidate);
+  const first = (await holds()).rows[0];
+  await hold("set", first, "7");
+  await hold("start", candidate);
+  await hold("release", first);
+  combat.round++;
+  chooseManeuver("move");
+  combat.combatant = combat.combatants.contents[0] = { ...pc, flags: structuredClone(pc.flags) };
+  world.rules = "basic";
+  const row = (await holds()).rows[0];
+  assert.equal(row.round, 1);
+  assert.equal(row.points, 7);
+  assert.equal((await planner._prepareContext()).technical, false);
+  await hold("add", row);
+  world.rules = "technical";
+  assert.equal((await holds()).rows[0].points, 7);
+  action("planHold", { dataset: { id: row.id } });
+  assert.equal((await planner._prepareContext()).grapple.label, "Grapple");
+  await hold("release", row);
+  assert.equal((await holds()).rows.length, 0);
+});
+
+test("releasing one opponent keeps the other hold intact", async () => {
+  const { combat, guard, hold, holds, action } = await setupHolds();
+  const second = { ...guard, id: "second", name: "Second guard" };
+  canvas.tokens.placeables.push(second);
+  combat.combatants.contents.push({ id: "secondCombatant", token: { object: second } });
+  await hold("start", (await holds()).candidate);
+  action("target", { dataset: { id: second.id } });
+  await hold("start", (await holds()).candidate);
+  const [first, other] = (await holds()).rows;
+  await hold("add", other);
+  await hold("release", first);
+  assert.deepEqual((await holds()).rows.map(row => [row.name, row.points]), [["Second guard", 1]]);
+});
+
+test("incoming and reciprocal holds have separate permissions, points and follow-ups", async () => {
+  const { foe, hold, holds, planner, action } = await setupHolds();
+  foe.flags.grapple_pc = { round: 1, points: 3 };
+  await hold("start", (await holds()).candidate);
+  const [outgoing, incoming] = (await holds()).rows;
+  assert.ok(incoming.incoming && !incoming.editable);
+  await hold("release", incoming);
+  await hold("add", incoming);
+  await hold("add", outgoing);
+  assert.deepEqual((await holds()).rows.map(row => row.points), [1, 3]);
+  action("planHold", { dataset: { id: incoming.id } });
+  const context = await planner._prepareContext();
+  assert.equal(context.grapple.label, "Break Free");
+  assert.equal(context.target.name, "Guard");
+  assert.equal(context.recordingGrapple, false);
+  game.user.isGM = true;
+  await hold("release", incoming);
+  assert.deepEqual((await holds()).rows.map(row => row.id), [outgoing.id]);
+});
+
+test("invalid CP, hidden or removed opponents and lost ownership cannot change holds", async () => {
+  const { pc, foe, hold, holds, combat, guard } = await setupHolds();
+  await hold("start", (await holds()).candidate);
+  const first = (await holds()).rows[0];
+  for (const value of ["-1", "1.5", "", "9007199254740992"]) await hold("set", first, value);
+  await hold("subtract", first);
+  foe.hidden = true;
+  assert.equal((await holds()).rows.length, 0);
+  await hold("release", first);
+  foe.hidden = false;
+  guard.visible = false;
+  assert.equal((await holds()).rows.length, 0);
+  guard.visible = true;
+  pc.isOwner = false;
+  await hold("release", first);
+  pc.isOwner = true;
+  await hold("add", first);
+  assert.equal((await holds()).rows[0].points, 1);
+  await hold("subtract", (await holds()).rows[0]);
+  assert.equal((await holds()).rows[0].points, 0);
+  combat.combatants.contents.pop();
+  assert.equal((await holds()).rows.length, 0);
+  assert.equal((await holds()).candidate, undefined);
+});
+
 test("a Judo Throw replaces the direct attack and never rolls damage or opposition", async () => {
   const { planner, action, calls, edit, combat } = await setupJudo();
   edit("", "grappleAction", "throw");

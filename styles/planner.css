@@ -287,6 +287,10 @@
 .gco-grapple-switch span { margin-left: auto; font-weight: normal; }
 .gco-grapple { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-grapple .gco-fields label { grid-template-columns: 94px minmax(0, 1fr); }
+.gco-hold { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; border-top: 1px solid var(--gco-edge); padding-top: 7px; }
+.gco-hold-actions, .gco-points, .gco-points label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.gco-hold-actions button, .gco-points button { width: auto; flex: 1 0 auto; }
+.gco-points input { width: 60px; text-align: center; }
 .gco-grapple-links { border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-prep { display: grid; gap: 8px; min-width: 0; padding: 9px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-prep-step { display: grid; gap: 6px; border-top: 1px solid var(--gco-edge); padding-top: 7px; }
