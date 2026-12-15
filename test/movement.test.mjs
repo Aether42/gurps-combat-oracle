@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assessRoute, position, readRoute, waypointAt } from "../scripts/movement.mjs";
+import { assessRoute, position, readRoute, suggestedRoute, waypointAt } from "../scripts/movement.mjs";
 import { Drafts } from "../scripts/state.mjs";
 
 const origin = { x: 200, y: 300, elevation: 0, level: null };
 const grid = { isGridless: false };
 const route = { origin, points: [{ x: 300, y: 300 }] };
 const settings = { allowance: 1, factor: 1, countSpent: true, preview: false };
+
+test("suggested center cells become snapped waypoints without duplicate stops", () => {
+  const { document } = tokenFixture();
+  const path = [{ x: 250, y: 350 }, { x: 349, y: 350 }, { x: 350, y: 350 }, { x: 451, y: 350 }];
+  assert.deepEqual(suggestedRoute(document, grid, { path }), {
+    origin, points: [{ x: 300, y: 300 }, { x: 400, y: 300 }]
+  });
+  assert.equal(suggestedRoute(document, grid, { path: path.slice(0, 1) }), null);
+});
 
 function tokenFixture({ canPass = true, cost = 1 } = {}) {
   const document = {

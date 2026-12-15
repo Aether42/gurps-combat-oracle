@@ -1,6 +1,6 @@
 const BASIC_ATTACKS = [
-  { id: "attack", label: "Attack", move: "step", tradeoff: "No maneuver penalty" },
-  { id: "move_and_attack", label: "Move and Attack", move: "full", tradeoff: "Melee −4, max 9 · Ranged Bulk penalty" }
+  { id: "attack", label: "Attack", move: "step" },
+  { id: "move_and_attack", label: "Move and Attack", move: "full" }
 ];
 
 export const CONCENTRATE = "concentrate";
@@ -15,8 +15,7 @@ export function getManeuvers(registry = globalThis.GURPS?.Maneuvers, localize = 
   if (!registry) return BASIC_ATTACKS;
   return Object.entries(entries).filter(([id]) => !MANEUVER_HEADINGS.has(id)).map(([id, entry]) => ({
     id, label: entry.label ? localize(entry.label) : id.replaceAll("_", " "),
-    move: entry.flags?.gurps?.move,
-    tradeoff: BASIC_ATTACKS.find(option => option.id === id)?.tradeoff
+    move: entry.flags?.gurps?.move
   }));
 }
 
@@ -35,11 +34,11 @@ export function weaponManeuverReason(maneuver, attack) {
 }
 
 export const ATTACK_OPTIONS = [
-  { id: "rapid", label: "Rapid Strike", kind: "melee", setting: "rapidStrike" },
-  { id: "telegraphic", label: "Telegraphic Attack", kind: "melee", setting: "telegraphic" },
-  { id: "deceptive", label: "Deceptive Attack", kind: "melee", setting: "deceptive" },
+  { id: "rapid", label: "Rapid Strike", kind: "melee", setting: "rapidStrike", note: "Extra attacks at reduced skill" },
+  { id: "telegraphic", label: "Telegraphic Attack", kind: "melee", setting: "telegraphic", note: "+4 skill · +2 to defense" },
+  { id: "deceptive", label: "Deceptive Attack", kind: "melee", setting: "deceptive", note: "−2 skill per −1 to defense" },
   { id: "dual", label: "Dual-Weapon Attack", note: "Optional · Compare one hand at a time" },
-  { id: "offHand", label: "Off-Hand Attack" },
+  { id: "offHand", label: "Off-Hand Attack", note: "−4 skill without training or Ambidexterity" },
   { id: "defensive", label: "Defensive Attack", kind: "melee", setting: "defensive", attackOnly: true, form: true, note: "Trade damage for a better defense" },
   { id: "committedDetermined", label: "Committed Attack (Determined)", reference: "Committed Attack", kind: "melee", setting: "committedDetermined", attackOnly: true, form: true, note: "+2 skill" },
   { id: "committedStrong", label: "Committed Attack (Strong)", reference: "Committed Attack", kind: "melee", setting: "committedStrong", attackOnly: true, form: true, note: "+1 damage" },

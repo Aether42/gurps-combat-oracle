@@ -63,13 +63,28 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
   // Skip PIXI overlays in the render hook.
   planner._onRender({ ...initial, target: null, selected: null }, {});
   return { action, initial, planner, combat, guard, token, calls, warnings, ready: () => ready,
-    automatic: () => automatic, toggle: checked => change({ target: { name: "autoExecute", checked } }) };
+    automatic: () => automatic, toggle: checked => change({ target: { name: "autoExecute", checked } }),
+    chooseManeuver: value => change({ target: { name: "maneuver", value } }) };
 }
+
+test("the same maneuver menu updates the forecast in both views without changing the live actor", async () => {
+  const { planner, action, chooseManeuver, calls } = await setup({ targetId: "guard" });
+  chooseManeuver("move_and_attack");
+  const basic = await planner._prepareContext();
+  assert.equal(basic.selected.roll.skill, 9);
+  action("toggleView", { setAttribute() {} });
+  assert.deepEqual((await planner._prepareContext()).maneuvers, basic.maneuvers);
+  chooseManeuver("attack");
+  const advanced = await planner._prepareContext();
+  assert.equal(advanced.selected.roll.skill, 14);
+  assert.equal(advanced.target.id, "guard");
+  assert.deepEqual(calls, []);
+});
 
 test("a saved option follows the player from Basic through confirmation and initiative", async () => {
   const { action, initial, planner, combat, guard, calls, ready } = await setup();
-  assert.equal(initial.basicOptions[0].roll.skill, 12);
-  assert.equal(initial.basicOptions[0].probability, initial.selected.probability);
+  assert.equal(initial.selected.roll.skill, 12);
+  assert.equal(initial.maneuvers.find(option => option.selected).id, initial.selected.id);
   action("use");
   const review = await planner._prepareContext();
   assert.ok(review.summary.includes("Deceptive Attack"));
@@ -143,6 +158,61 @@ test("a suggested approach never moves a token or rolls from a hypothetical endp
   assert.deepEqual(calls, ["move_and_attack"]);
   assert.match(warnings[0], /reach/);
   assert.match((await planner._prepareContext()).executionHint, /Plot path/);
+});
+
+test("navigation opens the picker, help and advanced panels without changing the draft", async () => {
+  const { action, planner, initial, calls } = await setup({});
+  const jump = id => action("jump", { dataset: { id } });
+  assert.deepEqual(initial.navigation.steps.map(step => step.id), ["plan", "target", "move", "attack"]);
+  assert.equal(initial.navigation.next.id, "target");
+  jump("target");
+  assert.ok((await planner._prepareContext()).targetPicker.open);
+  action("target", { dataset: { id: "guard" } });
+  jump("help");
+  assert.ok((await planner._prepareContext()).helpOpen);
+  jump("compare");
+  const result = await planner._prepareContext();
+  assert.equal(result.helpOpen, false);
+  assert.equal(result.advanced, true);
+  assert.equal(result.comparison.open, true);
+  assert.equal(result.target.id, "guard");
+  assert.equal(result.selected.id, initial.selected.id);
+  assert.equal(result.navigation.next, undefined);
+  assert.deepEqual(calls, []);
+});
+
+test("Use suggested path queues once and leaves movement and confirmation under player control", async () => {
+  const { action, planner, token, guard, calls } = await setup({ ...queued, route: null });
+  guard.document.getCenterPoint = () => ({ x: 4, y: 0 });
+  const preview = await planner._prepareContext();
+  assert.equal(preview.navigation.next.id, "move");
+  const button = { dataset: { route: preview.suggestion } };
+  action("suggest", button);
+  action("suggest", button);
+  const result = await planner._prepareContext();
+  assert.equal(result.waypoints, 1);
+  assert.ok(result.navigation.steps.find(step => step.id === "move").complete);
+  assert.equal(result.selected.queued.endpoint.x, 3);
+  assert.equal(token.document.x, 0);
+  assert.deepEqual(calls, []);
+  action("use");
+  await action("confirm");
+  assert.deepEqual(calls, ["move_and_attack", "move", "target", "attack"]);
+});
+
+test("a stale or obstructed preview cannot be queued", async () => {
+  const { action, planner, token, guard, calls, warnings } = await setup({ ...queued, route: null });
+  guard.document.getCenterPoint = () => ({ x: 4, y: 0 });
+  const button = { dataset: { route: (await planner._prepareContext()).suggestion } };
+  guard.document.getCenterPoint = () => ({ x: 5, y: 0 });
+  action("suggest", button);
+  assert.match(warnings[0], /changed/);
+  guard.document.getCenterPoint = () => ({ x: 4, y: 0 });
+  token.constrainMovementPath = path => [path, true];
+  action("suggest", button);
+  assert.match(warnings[1], /blocked/);
+  assert.equal((await planner._prepareContext()).hasRoute, false);
+  assert.deepEqual(calls, []);
 });
 
 test("invalid endpoint stops automatic movement but allows a manual move", async () => {

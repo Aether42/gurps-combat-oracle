@@ -20,7 +20,7 @@
 {{/inline}}
 
 {{#*inline "gcoTargetPicker"}}
-  <section class="gco-target-box" aria-label="{{label}}">
+  <section data-section="target" class="gco-target-box" aria-label="{{label}}">
     <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if open}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
       <span class="gco-target-caption">Target</span>
       {{#if target}}<strong>{{target.name}}</strong><span class="gco-distance">{{target.distanceText}}</span>
@@ -60,7 +60,26 @@
     <div class="gco-phase" data-tone="{{phase.tone}}" role="status">
       <strong>{{phase.label}}</strong><span class="gco-muted">{{saveStatus}}</span>
     </div>
+    <nav class="gco-steps" aria-label="Jump to plan section">
+      {{#each navigation.steps}}
+        <button type="button" data-action="jump" data-id="{{id}}" data-tooltip="{{help}}" aria-label="{{label}}{{#if complete}}, set{{/if}}">
+          <span aria-hidden="true" class="{{#if complete}}is-set{{/if}}">{{#if complete}}✓{{else}}{{number}}{{/if}}</span>{{label}}
+        </button>
+      {{/each}}
+      <button type="button" data-action="jump" data-id="help" aria-label="Planner help" aria-expanded="{{helpOpen}}" data-tooltip="How to prepare and play a turn">?</button>
+    </nav>
     <div class="gco-body">
+    {{#if helpOpen}}
+      <aside class="gco-guide" data-section="help" aria-label="Planner help">
+        <div class="gco-queue-row"><h3>How to play a turn</h3><button type="button" class="gco-link" data-action="jump" data-id="help">Close help</button></div>
+        <p><b>Prepare</b> while others act. Jump to a section above. A check means a choice is set. Ready shares your status and keeps your draft private.</p>
+        {{#if movementSection}}<p><b>Move</b> by queuing a path first. Plot path lets you click waypoints or drag a preview. Escape finishes plotting.</p>{{/if}}
+        {{#if attackPlan}}<p><b>Attack</b> shows roll success. Open Compare attacks to account for a defense or pin a second choice.</p>{{/if}}
+        {{#if spellPlan}}<p><b>Spell</b> lets you select a sheet spell and an optional target. Roll it after confirmation.</p>{{/if}}
+        <p><b>Use plan</b> opens a review on your turn. Uncheck Execute automatically to move and act one step at a time.</p>
+        <p><b>End turn</b> advances initiative and clears Ready. It can skip an unfinished plan.</p>
+      </aside>
+    {{/if}}
     <header class="gco-character">
       {{#if portrait}}<img src="{{portrait}}" alt="" height="40" width="40">{{/if}}
       <div><h2>{{actorName}}</h2><span class="gco-muted">Current maneuver · {{> gcoTerm current}}</span></div>
@@ -74,7 +93,7 @@
       {{/if}}
     </header>
 
-    <div class="gco-fields">
+    <div class="gco-fields" data-section="plan" tabindex="-1">
       <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>
         {{#each maneuvers}}<option value="{{id}}" {{#if selected}}selected{{/if}} {{#if unavailable}}disabled{{/if}}>{{#if unavailable}}Choose an available maneuver{{else}}{{label}}{{/if}}</option>{{/each}}
       </select></label>
@@ -95,7 +114,7 @@
     {{/if}}
 
     {{#if spellPlan}}
-    <section class="gco-spell-box" aria-label="Spell plan">
+    <section data-section="spell" class="gco-spell-box" aria-label="Spell plan">
       <button class="gco-spell-toggle" type="button" data-action="toggleSpells" aria-controls="gco-spell-plan" aria-expanded="{{#if spellPlan.open}}true{{else}}false{{/if}}">
         <strong>Spell plan</strong>
         {{#unless spellPlan.open}}{{#if spellPlan.name}}<span class="gco-muted">{{spellPlan.name}}</span>{{/if}}{{/unless}}
@@ -137,8 +156,45 @@
     </section>
     {{/if}}
 
+    {{#if targetPicker}}{{> gcoTargetPicker targetPicker}}{{/if}}
+
+    {{#if movementSection}}
+    <section data-section="move" tabindex="-1" class="gco-queue" aria-label="Queued movement">
+      <div class="gco-queue-row">
+        <strong>Movement <span class="gco-muted">{{#if hasRoute}}· Queued{{else}}· Optional{{/if}}</span></strong>
+        {{#if showMove}}
+        <button type="button" data-action="plot" aria-pressed="{{#if plotting}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
+          {{#if plotting}}Done plotting{{else}}{{#if hasRoute}}Edit path{{else}}Plot path{{/if}}{{/if}}
+        </button>{{/if}}
+      </div>
+      {{#if plotting}}<p class="gco-muted">Click to add a waypoint, or drag the token preview and release on the map. Press Escape to finish plotting.</p>{{/if}}
+      {{#if hasRoute}}
+        <p>{{waypoints}} {{#if (eq waypoints 1)}}waypoint{{else}}waypoints{{/if}}{{#if selected.queuedCost}} · {{selected.queuedCost}} movement cost{{/if}}</p>
+        {{#if selected.queuedBudget}}<p class="gco-muted">{{selected.label}} · {{selected.queuedBudget}} {{#if selected.countSpent}}remaining this turn{{else}}draft allowance{{/if}}</p>{{/if}}
+        {{#if selected.queued.reason}}<p class="gco-missing" role="status">{{selected.queued.reason}}</p>{{/if}}
+        {{#if selected.queued.overBudget}}{{#if maneuverEditing}}
+          <div><button type="button" class="gco-link" data-action="jump" data-id="plan">Change maneuver →</button></div>
+        {{/if}}{{/if}}
+        {{#if selected.queuedRange}}<p class="gco-muted">{{target.distanceText}} now · {{selected.queuedRange}} from queued endpoint</p>{{/if}}
+        <div class="gco-queue-edit">
+          <button type="button" class="gco-link" data-action="undo" {{#unless editing}}disabled{{/unless}}>Undo waypoint</button>
+          <button type="button" class="gco-link" data-action="clear" {{#unless editing}}disabled{{/unless}}>Clear path</button>
+        </div>
+      {{/if}}
+    {{#if selected.route}}
+      <div class="gco-route">
+        <canvas width="260" height="140" role="img" aria-label="{{gridName}} grid showing the suggested approach"></canvas>
+        <div><strong>Suggested approach · {{selected.routeDistance}}</strong>
+          <span class="gco-muted">{{target.distanceText}} now · {{selected.routeRemaining}} after approach</span><p>Preview only</p>
+          {{#if suggestion}}<button type="button" data-action="suggest" data-route="{{suggestion}}" data-tooltip="Queue these waypoints for review. Your token stays in place." {{#unless editing}}disabled{{/unless}}>Use suggested path</button>{{/if}}</div>
+      </div>
+    {{/if}}
+
+    </section>
+    {{/if}}
+
     {{#if feintSkills}}
-      <div class="gco-fields">
+      <div class="gco-fields" data-section="feint">
         <label>Feint skill <select name="feintSkill" {{#unless editing}}disabled{{/unless}}>
           <option value="">Choose a combat skill</option>
           {{#each feintSkills}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}} ({{level}})</option>{{/each}}
@@ -147,7 +203,7 @@
     {{/if}}
 
     {{#if postures}}
-      <div class="gco-fields">
+      <div class="gco-fields" data-section="posture">
         <label>New posture <select name="posture" {{#unless editing}}disabled{{/unless}}>
           <option value="">Choose a posture</option>
           {{#each postures}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
@@ -156,24 +212,7 @@
     {{/if}}
 
     {{#if attackPlan}}
-    {{#unless advanced}}
-      {{#if basicOptions}}
-      <div class="gco-intent"><span class="gco-muted">Intent</span><strong>Close in and attack</strong></div>
-      <div class="gco-comparison" role="group" aria-label="Draft maneuver">
-        {{#each basicOptions}}
-          <button type="button" data-action="maneuver" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}" {{#unless ../maneuverEditing}}disabled{{/unless}}>
-            <strong>{{label}}</strong><span>{{movement}}</span>
-            {{#if probability}}<small>{{#if canForecastEndpoint}}Queued endpoint · {{else}}{{#if route}}After approach · {{/if}}{{/if}}{{summary}}</small>{{else}}
-              {{#if ../attack}}{{#if ../target}}<small>{{reason}}</small>{{else}}<small>{{tradeoff}}</small>{{/if}}
-              {{else}}<small>{{tradeoff}}</small>{{/if}}
-            {{/if}}
-          </button>
-        {{/each}}
-      </div>
-      {{/if}}
-    {{/unless}}
-
-    <div class="gco-fields">
+    <div class="gco-fields" data-section="attack">
       <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
         <option value="">{{#if attacks}}Choose a sheet attack{{else}}No sheet attacks{{/if}}</option>
         {{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
@@ -188,14 +227,18 @@
       {{#if locationRule.id}}<p>{{> gcoTerm locationRule}}</p>{{/if}}
     </div>
 
+    <div class="gco-shortcuts">
+      <button type="button" data-action="jump" data-id="options" data-tooltip="Open Advanced to edit modifiers and combat options">Attack options</button>
+      <button type="button" data-action="jump" data-id="compare" data-tooltip="Open Advanced to compare a pin and select a defense">Compare attacks</button>
+    </div>
     {{#if comparison}}
-      <fieldset class="gco-attack-options">
+      <fieldset class="gco-attack-options" data-section="options">
         <legend>Attack options</legend>
         <label>Other skill modifier <input type="number" step="1" name="situational" value="{{comparison.situational}}" {{#unless editing}}disabled{{/unless}}></label>
         <p class="gco-muted">Enter visibility, speed or other adjustments missing from the forecast. Leave out anything already in the bucket.</p>
         <div class="gco-option-choices">
           {{#each comparison.options}}
-            <div class="gco-option-choice" {{#if reason}}title="{{reason}}"{{/if}}>
+            <div class="gco-option-choice" data-tooltip="{{#if reason}}{{reason}}{{else}}{{note}}{{/if}}">
               <input id="gco-option-{{id}}" type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
               <span>{{#if term.id}}{{> gcoTerm term}}{{else}}<label for="gco-option-{{id}}">{{label}}</label>{{/if}}{{#if note}} <small class="gco-muted">· {{note}}</small>{{/if}}</span>
             </div>
@@ -246,41 +289,8 @@
     {{/if}}
     {{/if}}
 
-    {{#if targetPicker}}{{> gcoTargetPicker targetPicker}}{{/if}}
-
-    <section class="gco-queue" aria-label="Queued movement">
-      <div class="gco-queue-row">
-        <strong>Queued movement</strong>
-        <button type="button" data-action="plot" aria-pressed="{{#if plotting}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
-          {{#if plotting}}Done plotting{{else}}{{#if hasRoute}}Edit path{{else}}Plot path{{/if}}{{/if}}
-        </button>
-      </div>
-      {{#if plotting}}<p class="gco-muted">Click to add a waypoint, or drag the token preview and release on the map. Press Escape to finish plotting.</p>{{/if}}
-      {{#if hasRoute}}
-        <p>{{waypoints}} {{#if (eq waypoints 1)}}waypoint{{else}}waypoints{{/if}}{{#if selected.queuedCost}} · {{selected.queuedCost}} movement cost{{/if}}</p>
-        {{#if selected.queuedBudget}}<p class="gco-muted">{{selected.label}} · {{selected.queuedBudget}} {{#if selected.countSpent}}remaining this turn{{else}}draft allowance{{/if}}</p>{{/if}}
-        {{#if selected.queued.reason}}<p class="gco-missing" role="status">{{selected.queued.reason}}</p>{{/if}}
-        {{#if pathAlternative}}
-          <div><button type="button" data-action="maneuver" data-id="{{pathAlternative.id}}">Draft {{pathAlternative.label}} · {{pathAlternative.queuedBudget}} available</button></div>
-        {{/if}}
-        {{#if selected.queuedRange}}<p class="gco-muted">{{target.distanceText}} now · {{selected.queuedRange}} from queued endpoint</p>{{/if}}
-        <div class="gco-queue-edit">
-          <button type="button" class="gco-link" data-action="undo" {{#unless editing}}disabled{{/unless}}>Undo waypoint</button>
-          <button type="button" class="gco-link" data-action="clear" {{#unless editing}}disabled{{/unless}}>Clear path</button>
-        </div>
-      {{/if}}
-    </section>
-
-    {{#if selected.route}}
-      <div class="gco-route">
-        <canvas width="260" height="140" role="img" aria-label="{{gridName}} grid showing the suggested approach"></canvas>
-        <div><strong>Suggested approach · {{selected.routeDistance}}</strong>
-          <span class="gco-muted">{{target.distanceText}} now · {{selected.routeRemaining}} after approach</span><p>Preview only. Use Plot path to queue a move.</p></div>
-      </div>
-    {{/if}}
-
     {{#if comparison}}
-      <section class="gco-compare-box" aria-label="Attack comparison">
+      <section data-section="compare" class="gco-compare-box" aria-label="Attack comparison">
         <button class="gco-compare-toggle" type="button" data-action="toggleComparison" aria-controls="gco-comparison-panel" aria-expanded="{{#if comparison.open}}true{{else}}false{{/if}}">
           <strong>Attack comparison</strong>
           {{#if comparison.pinned}}<span class="gco-muted">Pinned attack</span>{{/if}}
@@ -348,7 +358,7 @@
           <p>Paused. Confirm now, then use the action buttons after play resumes.</p>
         {{else if automatic}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
-          {{else if selected.route}}<p>No move queued. Use Keep editing → Plot path to move first.</p>{{/if}}
+          {{else if selected.route}}<p>No move queued. Choose Keep editing, then Use suggested path or Plot path to move first.</p>{{/if}}
           {{#if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
           {{else}}<p>Use the action buttons after movement.</p>{{/if}}
         {{else}}
@@ -362,9 +372,11 @@
       </section>
     {{else}}
       <footer class="gco-footer">
-        <span class="gco-muted" role="status">{{status}}</span>
+        {{#if navigation.next}}{{#if editing}}<button type="button" class="gco-link" data-action="jump" data-id="{{navigation.next.id}}">{{navigation.next.hint}} →</button>{{else}}<span role="status">{{status}}</span>{{/if}}
+        {{else}}<span class="gco-muted" role="status">{{status}}</span>{{/if}}
         {{#if restore}}<button type="button" data-action="restore">Restore maneuver</button>{{/if}}
-        {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
+        {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" data-tooltip="Review your plan on your turn before applying it." {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
+        {{#unless confirmed}}{{#if canEndTurn}}<button type="button" data-action="endTurn" data-turn="{{turn}}" data-tooltip="Skip confirmation and advance initiative">End turn</button>{{/if}}{{/unless}}
       </footer>
     {{#if attackPlan}}
       <div class="gco-forecast">
@@ -379,11 +391,11 @@
     {{/if}}
     <section class="gco-execute" aria-label="Execute plan">
       <div class="gco-action-row">
-        {{#if showMove}}<button type="button" class="{{#if canMove}}gco-primary{{/if}}" data-action="move" {{#if moveHint}}title="{{moveHint}}"{{/if}} {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}
-        {{#each buttons}}
+        {{#if confirmed}}{{#if showMove}}<button type="button" class="{{#if canMove}}gco-primary{{/if}}" data-action="move" {{#if moveHint}}title="{{moveHint}}"{{/if}} {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}{{/if}}
+        {{#each buttons}}{{#if visible}}
           <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
-        {{/each}}
-        <button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>
+        {{/if}}{{/each}}
+        {{#if confirmed}}<button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>{{/if}}
       </div>
       {{#if executionHint}}<p class="gco-muted" role="status">{{executionHint}}</p>{{/if}}
       {{#each blockers}}<p class="gco-muted">{{label}} · {{reason}}</p>{{/each}}

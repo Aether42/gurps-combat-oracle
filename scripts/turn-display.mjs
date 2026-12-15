@@ -1,5 +1,28 @@
 import { ATTACK_OPTIONS } from "./gurps.mjs";
 
+export function planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan,
+  feintSkills, postures, special, showMove, moved, invalidOptions }) {
+  const steps = [];
+  let next;
+  function add(id, label, complete, hint, help) {
+    steps.push({ id, label, complete: Boolean(complete), help, number: steps.length + 1 });
+    if (hint && !next) next = { id, hint };
+  }
+  add("plan", "Plan", !selected.unavailable, selected.unavailable && "Change maneuver", "Choose a maneuver for this draft.");
+  if (spellPlan) add("spell", "Spell", special.spell, !special.spell && "Choose a spell", "Pick a spell and an optional target.");
+  if (targetPlan) add("target", "Target", target, !target && "Choose a target", "Open the target list and filters.");
+  if (showMove) add("move", "Move", selected.queued ? !selected.queued.reason : moved,
+    selected.queued?.reason ? "Review path" : selected.route && "Queue an approach", "Plot or review optional movement.");
+  if (feintSkills) add("feint", "Feint", special.feint, !special.feint && "Choose a skill", "Choose a sheet skill for the contest.");
+  if (postures) add("posture", "Posture", special.posture, !special.posture && "Choose posture", "Choose the new posture.");
+  if (attackPlan) {
+    const hint = !attack ? "Choose an attack" : !location ? "Choose a hit location" : "";
+    add("attack", "Attack", attack && location && !invalidOptions, hint, "Choose a sheet attack and hit location.");
+    if (!next && invalidOptions) next = { id: "options", hint: "Review attack options" };
+  }
+  return { steps, next };
+}
+
 export function turnPhase({ paused, started, onTurn, confirmed, maneuver, ready, finished }) {
   if (paused) return { tone: "paused", label: "Game paused" };
   if (!started) return { tone: "waiting", label: "Waiting for combat" };

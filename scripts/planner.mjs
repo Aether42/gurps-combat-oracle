@@ -1,4 +1,4 @@
-import { attackDetails, planSummary, turnPhase } from "./turn-display.mjs";
+import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
@@ -6,7 +6,7 @@ import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attack
 import { DEFENSE_OPTIONS, damagePreview, defenseModifier, hitChance, locationDR, sheetDamage, sheetDefenses } from "./attack-comparison.mjs";
 import { approach, center, distance, drawApproach, formatDistance, samePlane, sceneTargetRows, weaponRange } from "./scene.mjs";
 import { Drafts, FILTERS, MODULE_ID, actingCombatant, canUsePlan } from "./state.mjs";
-import { assessRoute, position, samePosition, waypointAt } from "./movement.mjs";
+import { assessRoute, position, samePosition, suggestedRoute, waypointAt } from "./movement.mjs";
 import { MapRoute } from "./map-route.mjs";
 import { TargetHighlight } from "./target-highlight.mjs";
 import { GRL_ENABLED, GRL_ID, grlEnabled, lookupRuleTerms, openRulePDF, pdfReference, searchGRL } from "./rules-lookup.mjs";
@@ -238,6 +238,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     position: { width: 448, height: "auto" },
     actions: {
       toggleView: TurnPlanner.#toggleView,
+      jump: TurnPlanner.#jump,
+      suggest: TurnPlanner.#queueSuggestion,
       toggleReadiness: TurnPlanner.#toggleReadiness,
       toggleSpells: TurnPlanner.#toggleSpells,
       toggleComparison: TurnPlanner.#toggleComparison,
@@ -245,7 +247,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       toggleRulesLookup: TurnPlanner.#toggleRulesLookup,
       searchRules: TurnPlanner.#searchRules,
       openRulePDF: TurnPlanner.#openRulePDF,
-      maneuver: TurnPlanner.#setManeuver,
       picker: TurnPlanner.#togglePicker,
       filter: TurnPlanner.#setFilter,
       target: TurnPlanner.#setTarget,
@@ -273,6 +274,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #drafts = new Drafts();
   #advanced = false;
+  #helpOpen = false;
+  #focusSection = null;
   #spellsOpen = true;
   #comparisonOpen = false;
   #ruleTopic = null;
@@ -397,6 +400,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { key } = model;
     if (!key || key !== this.#renderedKey || this.#busy) return;
     if (patch.maneuver && this.#confirmedManeuver(model)) return;
+    if (patch.maneuver && patch.maneuver !== model.draft.maneuver) this.#stopPlot();
     this.#drafts.update(key, patch);
     if (!keepConfirmation) this.#confirmation = null;
     void this.render();
@@ -439,12 +443,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const moved = movement?.turn === turn;
     const options = choices(maneuvers, draft.maneuver);
     if (maneuver.unavailable) options.push({ ...maneuver, selected: true });
-    const basicOptions = options.filter(entry => !entry.unavailable && (entry.id === "attack" || entry.id === "move_and_attack"))
-      .map(entry => planOption(entry, model, attack, location, activeManeuver, moved,
-        attackOptionEffects(token.actor, attack, entry.id, attackChoices)));
     const selected = planOption(maneuver, model, attack, location, activeManeuver, moved, effects);
-    const pathAlternative = maneuverEditing && attackPlan && selected.queued?.overBudget
-      ? basicOptions.find(option => !option.selected && option.queued && !option.queued.reason) : null;
     const canUse = this.#available(model);
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
     const block = this.#executionBlock(model);
@@ -479,7 +478,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const unavailable = action.formula && !permitted
         ? this.#busy || (game.paused && !game.user.isGM ? "Resume the game to defend." : "Activate the matching defense maneuver.")
         : block;
-      return { ...action, dataAction: ["roll", "damage"].includes(action.id) ? action.id : "maneuverAction",
+      return { ...action, visible: confirmed || liveDefenses.some(entry => entry.id === action.id),
+        dataAction: ["roll", "damage"].includes(action.id) ? action.id : "maneuverAction",
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
     });
     const spellPlan = maneuver.id === CONCENTRATE
@@ -583,7 +583,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const recipient = whisper === "named" ? game.settings.get(MODULE_ID, PLAN_RECIPIENT).trim() || "No recipient set"
       : whisper === "gm" ? "GMs" : null;
     const moveHint = block || selected.queued?.reason || (!draft.route ? "Use Plot path to queue movement." : "");
-    const canMove = !moveHint;
+    const canMove = !moveHint && maneuver.move !== "none";
     const { autoAttack, offerAuto } = executionOptions(draft);
     const canEndTurn = this.#canEndTurn(model);
     const primary = !canMove && confirmed && buttons.find(button =>
@@ -607,15 +607,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     else if (confirmed && canMove) executionHint = "Play the queued move, then check your position.";
     else if (confirmed && selected.queued?.reason) executionHint = selected.queued.reason;
     else if (confirmed && attackPlan && !draft.route && selected.route && selected.roll && rollReason) {
-      executionHint = "Use Plot path to queue the suggested approach, then Play move.";
+      executionHint = "Use suggested path or Plot path, then Play move.";
     }
     else if (confirmed && canExecute) executionHint = buttons.find(b => !b.formula && b.reason)?.reason
       || (attackPlan ? "Roll damage only after a hit." : !buttons.length ? "End turn advances initiative." : "");
-    else if (onTurn && canUse) executionHint = "Confirm to unlock actions. End turn advances initiative.";
 
     const endHint = !canEndTurn && (this.#busy || (!onTurn ? "Wait for your turn." : game.paused && !game.user.isGM
       ? "Resume the game." : this.#readinessPending.has(key) ? "Saving readiness…" : "Ask the GM to advance initiative."));
     const showMove = maneuver.move !== "none";
+    const navigation = planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan,
+      feintSkills, postures, special, showMove: showMove || Boolean(draft.route), moved, invalidOptions: effects.reason });
+    const suggestion = suggestedRoute(token.document, grid, selected.route);
     const blockers = confirmed ? [
       { label: "Play move", reason: showMove && moveHint },
       ...buttons.filter(button => button.disabled),
@@ -623,6 +625,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     ].filter(item => item.reason && item.reason !== executionHint) : [];
     return {
       key, turn, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
+      navigation, helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
+      suggestion: suggestion && JSON.stringify(suggestion),
       current, draftRule, attackRule, locationRule, attackPlan, rules,
       progress: maneuverProgress(combat, token, currentManeuver),
       showReadiness: combatant.hasPlayerOwner, ready, phase, summary, recipient, details,
@@ -630,7 +634,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       primaryEnd: confirmed && !canMove && !draftActions.length && !selected.queued,
       forecastLabel: attackPlan && preview.roll && `${positionLabel} · Skill ${preview.roll.skill} · ${percent.format(preview.roll.chance)} roll success`,
       canSetReadiness: !this.#busy && canSetReadiness(combatant) && !this.#readinessPending.has(key),
-      maneuvers: options, basicOptions, selected, pathAlternative, attack, attacks: choices(attackEntries, attack?.id),
+      maneuvers: options, selected, attack, attacks: choices(attackEntries, attack?.id),
       locations: choices(locationOptions, location?.id), locationMissing: !location, comparison, spellPlan,
       target: targetPicker?.target, targetPicker: targetPlan ? targetPicker : null, editing: !this.#busy, maneuverEditing,
       feintSkills: feintSkills && choices(feintSkills, draft.feintSkill), postures: postures && choices(postures, draft.posture),
@@ -682,6 +686,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#drawQueue();
     this.#targetHighlight.show(context.target?.token);
     const part = this.element.querySelector(".gco-planner");
+    this.element.querySelector(".gco-view-switch")?.setAttribute?.("aria-checked", String(this.#advanced));
+    if (this.#focusSection) {
+      const section = part.querySelector(`[data-section="${this.#focusSection}"]`);
+      this.#focusSection = null;
+      if (section) {
+        section.scrollIntoView({ block: "start" });
+        const control = section.querySelector('[data-action="suggest"]:enabled')
+          ?? section.querySelector("select:enabled, button:enabled, input:enabled") ?? section;
+        control.focus({ preventScroll: true });
+      }
+    }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
       if (name === AUTO_EXECUTE) {
@@ -735,6 +750,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     void this.render();
   }
 
+  static #jump(_event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey) return;
+    const id = button.dataset.id;
+    this.#helpOpen = id === "help" && !this.#helpOpen;
+    this.#focusSection = id === "help" && !this.#helpOpen ? "plan" : id;
+    if (id === "target") this.#pickerKey = model.pickerKey;
+    if (id === "spell") this.#spellsOpen = true;
+    if (id === "options" || id === "compare") this.#advanced = true;
+    if (id === "compare") this.#comparisonOpen = true;
+    void this.render();
+  }
+
   #editAttackChoices({ name, value, checked }) {
     const model = this.#selection();
     if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
@@ -784,6 +812,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static #toggleComparison() {
     this.#comparisonOpen = !this.#comparisonOpen;
+    if (this.#comparisonOpen) this.#focusSection = "compare";
     void this.render();
   }
 
@@ -817,10 +846,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       console.warn("GURPS Combat Oracle | PDF could not be opened", error);
       ui.notifications?.warn("The Game Aid could not open this PDF.");
     }
-  }
-
-  static #setManeuver(_event, button) {
-    if (getManeuvers().some(entry => entry.id === button.dataset.id)) this.#update({ maneuver: button.dataset.id });
   }
 
   static #togglePicker() {
@@ -965,6 +990,29 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (changed) return ui.notifications?.warn(changed);
     }
     if (autoAttack) await this.#openWeapon(event, false);
+  }
+
+  static #queueSuggestion(_event, button) {
+    const model = this.#selection();
+    const { token, key, draft, grid, target, factor } = model;
+    if (!key || key !== this.#renderedKey || this.#busy || draft.route || !target || factor === null) return;
+    const attack = draftAttack(model);
+    const effects = attackOptionEffects(token.actor, attack, draft.maneuver, draft.attackChoices);
+    const allowance = draftMoveAllowance(model);
+    const preview = approach({ grid, token, target: target.token, allowance,
+      weapon: weaponRange(attack, effects.reason ? 0 : effects.extendedReach), toYards: value => value * factor });
+    const route = suggestedRoute(token.document, grid, preview);
+    if (!route || JSON.stringify(route) !== button.dataset.route) {
+      ui.notifications?.warn("The approach changed. Review the new position before queuing movement.");
+      void this.render();
+      return;
+    }
+    const check = assessRoute(token, grid, route, { allowance, factor, preview: true,
+      countSpent: Boolean(this.#confirmedManeuver(model)) });
+    if (check.reason) return ui.notifications?.warn(check.reason);
+    this.#stopPlot();
+    this.#focusSection = "move";
+    this.#update({ route });
   }
 
   static #togglePlot() {

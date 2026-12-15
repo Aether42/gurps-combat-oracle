@@ -1,7 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attackDetails, planSummary, turnPhase } from "../scripts/turn-display.mjs";
+import { attackDetails, planNavigation, planSummary, turnPhase } from "../scripts/turn-display.mjs";
 import { attackRollPreview } from "../scripts/gurps.mjs";
+
+test("navigation follows maneuver-specific fields and keeps optional movement optional", () => {
+  const state = { selected: {}, special: {}, showMove: true, spellPlan: {} };
+  const spell = planNavigation(state);
+  assert.deepEqual(spell.steps.map(step => step.id), ["plan", "spell", "move"]);
+  assert.equal(spell.next.id, "spell");
+  assert.equal(planNavigation({ ...state, special: { spell: {} } }).next, undefined);
+  const feint = planNavigation({ ...state, spellPlan: null, targetPlan: true, target: {}, feintSkills: [] });
+  assert.equal(feint.next.id, "feint");
+  const posture = planNavigation({ selected: {}, special: {}, postures: [] });
+  assert.deepEqual(posture.steps.map(step => step.id), ["plan", "posture"]);
+  assert.equal(posture.next.id, "posture");
+});
 
 test("turn status keeps readiness separate from acting and pausing", () => {
   const state = { started: true, ready: true, finished: true, maneuver: "Attack" };

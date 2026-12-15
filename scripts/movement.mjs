@@ -37,6 +37,18 @@ export function nativeWaypoints(route, gridless) {
   return route.points.map(point => ({ ...point, snapped: !gridless, explicit: true }));
 }
 
+export function suggestedRoute(document, grid, approach) {
+  if (!approach) return null;
+  const origin = position(document);
+  const points = [];
+  for (const center of approach.path.slice(1)) {
+    const point = waypointAt(document, center, grid.isGridless);
+    const last = points.at(-1) ?? origin;
+    if (point.x !== last.x || point.y !== last.y) points.push(point);
+  }
+  return points.length ? { origin, points } : null;
+}
+
 export function assessRoute(token, grid, route, { allowance, factor, countSpent, preview }) {
   const document = token.document;
   const waypoints = nativeWaypoints(route, grid.isGridless);
