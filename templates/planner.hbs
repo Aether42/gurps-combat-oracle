@@ -79,7 +79,7 @@
         {{#if spellPlan}}<p><b>Spell</b> lets you select a sheet spell and an optional target. Roll it after confirmation.</p>{{/if}}
         <p><b>Use plan</b> opens a review on your turn. Uncheck Execute automatically to move and act one step at a time.</p>
         <p><b>End turn</b> advances initiative and clears Ready. It can skip an unfinished plan.</p>
-        <p><b>Grappling</b> uses {{grapplingRuleset}} at this table. Resolve rolls and effects manually.</p>
+        <p><b>Grappling</b> uses {{grapplingRuleset}}. Choose Attack, then Grappling to plan your side of a check. Resolve opposition and effects at the table.</p>
       </aside>
     {{/if}}
     <header class="gco-character">
@@ -101,6 +101,11 @@
       </select></label>
       <p class="gco-muted">{{#if draftRule.id}}{{> gcoTerm draftRule}} · {{/if}}{{selected.movement}}</p>
     </div>
+    {{#if canGrapple}}
+      <label class="gco-grapple-switch"><input type="checkbox" name="grapplingEnabled" {{#if grapple}}checked{{/if}} {{#unless editing}}disabled{{/unless}}>
+        Grappling <span class="gco-muted">{{grapplingRuleset}}</span>
+      </label>
+    {{/if}}
 
     {{#if progress.rows}}
       <dl class="gco-maneuver-progress" aria-label="Maneuver progress">
@@ -213,6 +218,29 @@
       </div>
     {{/if}}
 
+    {{#if grapple}}
+      <section class="gco-grapple" data-section="attack" aria-label="Grappling plan">
+        <div class="gco-queue-row"><h3>Grappling</h3><span class="gco-muted">{{grapple.ruleset}}</span></div>
+        <div class="gco-fields">
+          <label>Action<select name="grappleAction" {{#unless editing}}disabled{{/unless}}>
+            {{#each grapple.actions}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+          </select></label>
+          <label>Roll against<select name="grappleBase" {{#unless editing}}disabled{{/unless}}>
+            <option disabled value="" {{#unless grapple.check}}selected{{/unless}}>Choose skill or attribute</option>
+            {{#each grapple.entries}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}} ({{level}})</option>{{/each}}
+          </select></label>
+          <label>Modifier<input type="number" step="1" name="grappleModifier" value="{{grapple.modifier}}" {{#unless editing}}disabled{{/unless}}></label>
+        </div>
+        <p>{{grapple.prompt}}</p>
+        {{#if grapple.technical}}<p class="gco-muted">Track control points at the table. Include any agreed adjustment once.</p>{{/if}}
+        <p class="gco-muted">Check eligibility and distance with the GM. Enter only modifiers missing from the Game Aid.</p>
+        {{#if grapple.lookup}}
+          <div class="gco-grapple-links"><strong>Rules</strong>{{#each grapple.references}}<span>{{> gcoTerm this}} <small>{{pages}}</small></span>{{/each}}</div>
+        {{else}}
+          <p class="gco-muted">Look up {{#each grapple.references}}{{#unless @first}} · {{/unless}}{{label}}{{/each}} in your books. Enable GRL for links.</p>
+        {{/if}}
+      </section>
+    {{/if}}
     {{#if attackPlan}}
     <div class="gco-fields" data-section="attack">
       <label>Attack <select name="attack" {{#unless editing}}disabled{{/unless}}>
@@ -403,7 +431,8 @@
           {{#if prep.next}}<p>Run pending checks after movement. A failed or canceled check stops the plan.</p>{{/if}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
           {{else if selected.route}}<p>No move queued. Choose Keep editing, then Use suggested path or Plot path to move first.</p>{{/if}}
-          {{#if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
+          {{#if grapple}}<p>Roll your side only. Confirm eligibility and distance before executing.</p>
+          {{else if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
           {{else}}<p>Other actions stay manual.</p>{{/if}}
         {{else}}
           <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
@@ -422,6 +451,12 @@
         {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" data-tooltip="Review your plan on your turn before applying it." {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
         {{#unless confirmed}}{{#if canEndTurn}}<button type="button" data-action="endTurn" data-turn="{{turn}}" data-tooltip="Skip confirmation and advance initiative">End turn</button>{{/if}}{{/unless}}
       </footer>
+    {{#if grapple}}
+      <div class="gco-forecast">
+        <strong>{{grapple.label}}{{#if grapple.check}} · {{grapple.check.label}} {{grapple.level}} · {{grapple.chance}} roll success{{/if}}</strong>
+        <p class="gco-muted">Before bucket and tagged effects. Resolve opposition separately.</p>
+      </div>
+    {{/if}}
     {{#if attackPlan}}
       <div class="gco-forecast">
         {{#if forecastLabel}}<strong>{{forecastLabel}}</strong>

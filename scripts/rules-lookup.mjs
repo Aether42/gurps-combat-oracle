@@ -17,7 +17,8 @@ function ruleName(name) {
 
 function ruleAliases(title) {
   return [title, title.replace(/, [^,]+ colleges?$/, ""),
-    title.replace(/ \(martial arts\)$/, "").replace(/ maneuver$/, "")];
+    title.replace(/ \(martial arts\)$/, "").replace(/ maneuver$/, ""),
+    title.replace(/, (?:dx|st|iq|ht)\/.+$/, "")];
 }
 
 export function findRuleReferences(rows, names, kind, includeDFRPG) {
@@ -34,8 +35,8 @@ export function findRuleReferences(rows, names, kind, includeDFRPG) {
     if (!categories.some(category => allowed.includes(category))) continue;
 
     const label = ruleName(row.Rule);
-    const [, spellTitle, combatTitle] = ruleAliases(label);
-    const title = kind === "spell" ? spellTitle : combatTitle;
+    const [, spellTitle, combatTitle, skillTitle] = ruleAliases(label);
+    const title = kind === "spell" ? spellTitle : kind === "grapple" && categories.includes("skills") ? skillTitle : combatTitle;
     const rank = terms.findIndex(term => term === label || term === title);
     if (rank < 0) continue;
     const entry = { book: row.Book.trim(), page: String(row.Page).trim(), link: pdfReference(row.Link) };

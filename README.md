@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.14
+## First turn in dev.15
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -25,9 +25,14 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
 - Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and the adjustment GCO sends to the Game Aid. Deduct planned FP manually.
 
-### Grappling ruleset
+### Judo and grappling
 
-The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grappling** under **Game Settings → Configure Settings → GURPS Combat Oracle → Grappling ruleset**. The choice applies to the entire world and appears in the planner’s **?** help panel. Grappling rolls and effects remain manual.
+The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grappling** under **Game Settings → Configure Settings → GURPS Combat Oracle → Grappling ruleset**. This changes the references shown for each action across the world.
+
+1. Choose **Attack → Grappling** in either view and select a visible opponent. The **Grapple** shortcut opens the action panel. Turning Grappling off restores the regular attack options.
+2. Choose **Grapple**, **Judo Throw**, **Takedown**, **Pin**, **Break Free** or **Arm Lock**. Review the relevant rule links or use the listed topics if GRL is unavailable. Martial Arts includes Basic references. Technical Grappling includes control point and contest references.
+3. Check the suggested sheet entry or choose a skill, ST or DX. For example, Judo Throw suggests the named technique when available, then Judo. Enter the signed adjustment agreed at the table, excluding modifiers already supplied by the Game Aid. Changing the action clears the previous modifier. The percentage estimates your own roll before bucket and tagged effects. It does not predict winning a contest.
+4. Review eligibility and distance with the GM. **Execute plan** plays queued movement and opens one Game Aid check for your character. For a separate roll button, clear **Execute automatically** before confirming. Opposing rolls, ongoing grapples, control points, damage and other effects remain table-managed.
 
 ### Multi-step plans for bows
 

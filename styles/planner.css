@@ -282,6 +282,12 @@
 .gco-queue { display: grid; gap: 5px; padding: 8px 9px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-queue-row, .gco-queue-edit { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .gco-queue-edit { justify-content: flex-start; }
+.gco-grapple-switch, .gco-grapple-links { display: flex; align-items: center; gap: 5px 9px; flex-wrap: wrap; }
+.gco-grapple-switch { cursor: pointer; font-weight: 650; }
+.gco-grapple-switch span { margin-left: auto; font-weight: normal; }
+.gco-grapple { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--gco-edge); border-radius: 7px; }
+.gco-grapple .gco-fields label { grid-template-columns: 94px minmax(0, 1fr); }
+.gco-grapple-links { border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-prep { display: grid; gap: 8px; min-width: 0; padding: 9px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-prep-step { display: grid; gap: 6px; border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-prep-step > label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -291,9 +297,9 @@
 .gco-prep-select :is(select, input) { width: 100%; }
 .gco-planner .gco-prep .gco-link { width: auto; }
 @container (max-width: 390px) {
-  .gco-steps:has([data-id="prep"]) { padding-inline: 3px; gap: 1px; }
-  .gco-planner .gco-steps:has([data-id="prep"]) button { gap: 2px; padding-inline: 2px; font-size: 11px; }
-  .gco-steps:has([data-id="prep"]) span { width: 14px; height: 14px; }
+  .gco-steps { padding-inline: 3px; gap: 1px; }
+  .gco-planner .gco-steps button { gap: 2px; padding-inline: 2px; font-size: 11px; }
+  .gco-steps span { width: 14px; height: 14px; }
 }
 .gco-execute { display: grid; gap: 4px; }
 .gco-action-row { display: flex; flex-wrap: wrap; gap: 4px; }

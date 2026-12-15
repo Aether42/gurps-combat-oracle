@@ -85,6 +85,72 @@ test("the GM selects one world grappling ruleset for planner help", async () => 
   }
 });
 
+async function setupJudo() {
+  const world = await setup();
+  const { token, edit } = world;
+  const system = token.actor.system;
+  system.skills = { a: { name: "Judo", level: 14 }, b: { name: "Wrestling", level: 12 } };
+  system.attributes = { ST: { value: 13 }, DX: { value: 11 } };
+  foundry.utils.getProperty = (obj, path) => path.split(".").reduce((data, key) => data?.[key], obj);
+  GURPS.findSkillSpell = (_, name) => Object.values(system.skills).find(skill => skill.name === name);
+  GURPS.parselink = id => ({ action: { type: "attribute", attribute: id } });
+  GURPS.performAction = data => world.calls.push([data.type, data.name ?? data.attribute, data.mod]);
+  edit("", "grapplingEnabled", true);
+  return world;
+}
+
+test("a Judo Throw replaces the direct attack and never rolls damage or opposition", async () => {
+  const { planner, action, calls, edit, combat } = await setupJudo();
+  edit("", "grappleAction", "throw");
+  edit("", "grappleModifier", "-2");
+  action("use");
+  const review = await planner._prepareContext();
+  assert.equal(review.grapple.level, 12);
+  assert.equal(review.grapple.chance, "74.1%");
+  assert.equal(review.attackPlan, false);
+  assert.match(review.summary.join(" "), /Judo Throw/);
+  assert.doesNotMatch(review.summary.join(" "), /Broadsword|Deceptive/);
+  await Promise.all([action("confirm"), action("confirm")]);
+  await action("damage", { dataset: { action: "damage" } });
+  await action("roll", { dataset: { action: "roll" } });
+  assert.deepEqual(calls, ["target", ["skill-spell", "Judo", "-2"]]);
+  assert.equal(combat.turn, 0);
+});
+
+test("manual grappling targets a visible opponent and rechecks the selected attribute", async () => {
+  const { action, edit, planner, calls, guard, toggle } = await setupJudo();
+  edit("", "grappleAction", "escape");
+  edit("", "grappleBase", "ST");
+  action("use");
+  toggle(false);
+  await action("confirm");
+  guard.visible = false;
+  assert.equal((await planner._prepareContext()).buttons[0].disabled, true);
+  await action("grappleRoll");
+  assert.deepEqual(calls, []);
+  guard.visible = true;
+  await action("grappleRoll");
+  assert.deepEqual(calls, ["target", ["attribute", "ST", undefined]]);
+});
+
+test("grappling remembers its selection separately and rejects a changed skill at the same path", async () => {
+  const { action, edit, planner, token, calls, chooseManeuver } = await setupJudo();
+  assert.equal((await planner._prepareContext()).grapple.check, null);
+  edit("", "grappleBase", "skills.b");
+  edit("", "grapplingEnabled", false);
+  assert.equal((await planner._prepareContext()).selected.roll.skill, 12);
+  edit("", "grapplingEnabled", true);
+  chooseManeuver("move_and_attack");
+  assert.equal((await planner._prepareContext()).grapple, null);
+  chooseManeuver("attack");
+  assert.equal((await planner._prepareContext()).grapple.check.label, "Wrestling");
+  token.actor.system.skills.b.name = "Other";
+  action("use");
+  await action("confirm");
+  assert.deepEqual(calls, []);
+  assert.equal((await planner._prepareContext()).navigation.next.id, "attack");
+});
+
 async function setupBow(results = []) {
   const world = await setup({ targetId: "guard", attackId: "ranged.b" });
   const { token, calls, edit } = world;

@@ -1,6 +1,7 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
 import { preparation, updatePreparation } from "./preparation.mjs";
+import { GRAPPLING_CHOICES, grapplePlan, isGrappling, readGrappling } from "./grappling.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   maxRapidFireShots, rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
@@ -21,7 +22,9 @@ const PLAN_WHISPER = "planWhisper";
 const PLAN_RECIPIENT = "planWhisperRecipient";
 const AUTO_EXECUTE = "autoExecute";
 const GRAPPLING_RULESET = "grapplingRuleset";
-const GRAPPLING_CHOICES = { basic: "Basic Set", martialArts: "Martial Arts", technical: "Technical Grappling" };
+function currentGrapple(model) {
+  return grapplePlan(model.token.actor, model.draft, game.settings.get(MODULE_ID, GRAPPLING_RULESET));
+}
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const average = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const yards = new Intl.NumberFormat("en", { style: "unit", unit: "yard", unitDisplay: "long", maximumFractionDigits: 1 });
@@ -64,17 +67,20 @@ function draftAttack(model, attacks = getAttacks(model.token.actor)) {
 
 function draftMoveAllowance(model) {
   const { token, draft } = model;
+  if (isGrappling(draft)) return getMoveAllowance(token.actor, draft.maneuver, currentMove);
   const effects = attackOptionEffects(token.actor, draftAttack(model), draft.maneuver, draft.attackChoices);
   return getMoveAllowance(token.actor, draft.maneuver, currentMove, !effects.reason && effects.extraStep ? "two-steps" : undefined);
 }
 
 function executionOptions(draft, prep) {
   // A Feint must be resolved by the table before its follow-up attack.
-  const autoAttack = maneuverActions(draft.maneuver)[0]?.id === "roll";
-  return { autoAttack, offerAuto: autoAttack || Boolean(draft.route || prep?.next) };
+  const autoGrapple = isGrappling(draft);
+  const autoAttack = !autoGrapple && maneuverActions(draft.maneuver)[0]?.id === "roll";
+  return { autoAttack, autoGrapple, offerAuto: autoAttack || autoGrapple || Boolean(draft.route || prep?.next) };
 }
 
 function bowPlan(model, attack = draftAttack(model)) {
+  if (isGrappling(model.draft)) return null;
   const id = model.draft.maneuver;
   if (id !== "ready" && maneuverActions(id)[0]?.id !== "roll") return null;
   return preparation(model.token.actor, model.draft, attack);
@@ -107,6 +113,9 @@ async function whisperPlan(model) {
     if (draft.maneuver === CONCENTRATE) {
       const spell = getSpells(token.actor).find(entry => entry.id === draft.spellId);
       if (spell) lines.push(`Concentrate to cast ${spell.label}`);
+    } else if (isGrappling(draft)) {
+      const plan = currentGrapple(model);
+      lines.push([plan.label, target?.name, plan.check?.label, plan.ruleset].filter(Boolean).join(" · "));
     } else if (target && isAttackManeuver(draft.maneuver)) {
       const attack = draftAttack(model);
       lines.push(attack ? `Attack ${target.name} with ${attack.label}` : `Attack ${target.name}`);
@@ -251,6 +260,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       suggest: TurnPlanner.#queueSuggestion,
       prepRoll: TurnPlanner.#rollPreparation,
       prepOverride: TurnPlanner.#overridePreparation,
+      grappleRoll: TurnPlanner.#grappleRoll,
       toggleReadiness: TurnPlanner.#toggleReadiness,
       toggleSpells: TurnPlanner.#toggleSpells,
       toggleComparison: TurnPlanner.#toggleComparison,
@@ -438,12 +448,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const maneuvers = getManeuvers();
     const maneuver = maneuvers.find(entry => entry.id === draft.maneuver)
       ?? { id: draft.maneuver, label: maneuverLabel(draft.maneuver), unavailable: true };
-    const attackPlan = isAttackManeuver(maneuver.id);
+    const grapple = currentGrapple(model);
+    const attackPlan = !grapple && isAttackManeuver(maneuver.id);
     const targetPlan = usesTargetPicker(maneuver.id);
     const attackEntries = getAttacks(token.actor);
-    const attack = draftAttack(model, attackEntries);
+    const attack = grapple ? null : draftAttack(model, attackEntries);
     const attackChoices = draft.attackChoices;
-    const effects = attackOptionEffects(token.actor, attack, draft.maneuver, attackChoices);
+    const effects = grapple ? {} : attackOptionEffects(token.actor, attack, draft.maneuver, attackChoices);
     const locations = getHitLocations(target?.token.actor);
     const location = locations.find(entry => entry.id === draft.locationId);
     const onTurn = this.#onTurn(model);
@@ -481,18 +492,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       spell, feint: feintSkills?.find(entry => entry.id === draft.feintSkill),
       posture: postures?.find(entry => entry.id === draft.posture)
     };
-    const draftActions = maneuverActions(maneuver.id);
+    const draftActions = grapple ? [{ id: "grappleRoll", label: `Roll ${grapple.label}` }] : maneuverActions(maneuver.id);
     const liveDefenses = defenseActions(currentManeuver);
     const reactions = liveDefenses.filter(action => !draftActions.some(entry => entry.id === action.id));
     const buttons = [...draftActions, ...reactions].map(action => {
-      const reason = action.id === "roll" ? rollReason : action.id === "damage" ? this.#damageReason(model, attack)
+      const reason = action.id === "grappleRoll" ? this.#grappleReason(model, grapple)
+        : action.id === "roll" ? rollReason : action.id === "damage" ? this.#damageReason(model, attack)
         : this.#maneuverActionReason(model, action, special);
       const permitted = action.formula ? this.#canRollDefense(model) && liveDefenses.some(entry => entry.id === action.id) : canExecute;
       const unavailable = action.formula && !permitted
         ? this.#busy || (game.paused && !game.user.isGM ? "Resume the game to defend." : "Activate the matching defense maneuver.")
         : block;
       return { ...action, visible: confirmed || liveDefenses.some(entry => entry.id === action.id),
-        dataAction: ["roll", "damage"].includes(action.id) ? action.id : "maneuverAction",
+        dataAction: ["roll", "damage", "grappleRoll"].includes(action.id) ? action.id : "maneuverAction",
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
     });
     const spellPlan = maneuver.id === CONCENTRATE
@@ -576,10 +588,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const draftRule = term(selected.label, "maneuver");
     const attackRule = attackPlan && attack && term(attack.label, "term", attack.originalName, attack.name);
     const locationRule = attackPlan && target && location && term(location.id, "term");
+    if (grapple) {
+      grapple.references = grapple.topics.map(label => term(label, "grapple"));
+      grapple.lookup = grlActive;
+    }
     const matches = await lookupRuleTerms([...ruleTerms.values()]);
     let rules = null;
     [...ruleTerms].forEach(([display, query], index) => {
-      if (!matches[index]?.length) return;
+      if (!matches[index]?.length && query.kind !== "grapple") return;
+      if (query.kind === "grapple") display.pages = matches[index]?.map(item => item.link || `${item.book} ${item.page}`).join(" · ");
       display.id = JSON.stringify(query);
       if (this.#ruleTopic === display.id) rules = { label: display.label, query: query.names[0], references: matches[index] };
     });
@@ -592,6 +609,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       : selected.route ? "Suggested approach" : "Now";
     const summary = this.#confirmation === turn && planSummary({ selected, target: targetPicker?.target,
       attack, location, special, attackPlan, options: details?.options });
+    if (summary && grapple) {
+      summary.push(`${grapple.ruleset} · ${grapple.label}`, grapple.check
+        ? `${grapple.check.label} · ${grapple.level} · ${grapple.chance} roll success` : "No roll selected");
+    }
     if (summary && prep?.enabled) {
       summary.unshift(`${prep.bow.label} · ${prep.completed}/${prep.total} checks complete`);
       for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
@@ -635,7 +656,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const endHint = !canEndTurn && (this.#busy || (!onTurn ? "Wait for your turn." : game.paused && !game.user.isGM
       ? "Resume the game." : this.#readinessPending.has(key) ? "Saving readiness…" : "Ask the GM to advance initiative."));
     const showMove = maneuver.move !== "none";
-    const navigation = planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan, prep,
+    const navigation = planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan, prep, grapple,
       feintSkills, postures, special, showMove: showMove || Boolean(draft.route), moved, invalidOptions: effects.reason });
     const suggestion = suggestedRoute(token.document, grid, selected.route);
     const blockers = confirmed ? [
@@ -645,7 +666,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     ].filter(item => item.reason && item.reason !== executionHint) : [];
     return {
       key, turn, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
-      navigation, prep, helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
+      navigation, prep, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       suggestion: suggestion && JSON.stringify(suggestion),
       current, draftRule, attackRule, locationRule, attackPlan, rules,
@@ -720,6 +741,16 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name === "grapplingEnabled") this.#update({ grapplingEnabled: event.target.checked });
+      if (["grappleAction", "grappleBase", "grappleModifier"].includes(name)) {
+        const model = this.#selection();
+        const { draft } = model;
+        if (!draft || !isGrappling(draft)) return;
+        const change = name === "grappleAction" ? { action: value, base: "", baseLabel: "", modifier: 0 }
+          : name === "grappleBase" ? { base: value, baseLabel: currentGrapple(model).entries.find(entry => entry.id === value)?.label }
+            : { modifier: number(value) };
+        this.#update({ grappling: readGrappling({ ...draft.grappling, ...change }) });
+      }
       if (name === "readyBow") this.#update({ readyBow: value });
       if (name === "prepEnabled" || name === "prepSkill" || name === "prepModifier") this.#editPreparation(event.target);
       if (name === AUTO_EXECUTE) {
@@ -956,7 +987,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const model = this.#selection();
     if (this.#confirmation !== model.turn || !this.#available(model)) return;
     const prep = bowPlan(model);
-    const { autoAttack, offerAuto } = executionOptions(model.draft, prep);
+    const { autoAttack, autoGrapple, offerAuto } = executionOptions(model.draft, prep);
+    const plannedGrapple = autoGrapple && currentGrapple(model);
     const automatic = offerAuto && this.#automatic && !game.paused;
     const plannedAttack = autoAttack && draftAttack(model);
     if (offerAuto && this.#automatic !== (game.settings.get(MODULE_ID, AUTO_EXECUTE) !== false)) {
@@ -1004,6 +1036,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!attack || attack.id !== plannedAttack?.id || attack.label !== plannedAttack.label)
           return "Review the sheet attack before continuing.";
       }
+      if (autoGrapple) {
+        const plan = currentGrapple(live);
+        if (!plan || plan.ruleset !== plannedGrapple.ruleset || plan.check?.id !== plannedGrapple.check?.id
+          || plan.check?.label !== plannedGrapple.check?.label
+          || plan.label !== plannedGrapple.label || plan.modifier !== plannedGrapple.modifier) return "Review the changed grappling plan.";
+        return this.#grappleReason(live, plan);
+      }
       return "";
     };
     const reason = recheck();
@@ -1036,6 +1075,53 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
     if (autoAttack) await this.#openWeapon(event, false);
+    if (autoGrapple) await this.#rollGrapple(event);
+  }
+
+  #grappleReason(model, plan) {
+    if (!model.target) return "Choose a visible opponent.";
+    if (!plan.check) return "Choose a grappling skill or attribute.";
+    const reason = this.#rollWorkflowReason(model);
+    if (reason) return reason;
+    const { check } = plan;
+    if (check.attribute) return GURPS.parselink?.(check.id)?.action ? "" : "Attribute roll unavailable.";
+    const system = model.token.actor.system;
+    const entry = foundry.utils.getProperty(system, check.path);
+    if (!entry || GURPS.findSkillSpell?.(system, check.label, true, false) !== entry) {
+      return "The Game Aid cannot identify this skill uniquely. Choose another or use the sheet.";
+    }
+    return "";
+  }
+
+  static #grappleRoll(event) {
+    return this.#rollGrapple(event);
+  }
+
+  async #rollGrapple(event) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+    const plan = currentGrapple(model);
+    if (!plan) return;
+    const reason = this.#grappleReason(model, plan);
+    if (reason) return ui.notifications?.warn(reason);
+    const { check, label, modifier } = plan;
+    this.#stopPlot();
+    this.#busy = `Rolling ${label}…`;
+    void this.render();
+    try {
+      viewEncounter(model.combat);
+      const roll = check.attribute ? GURPS.parselink(check.id).action
+        : { type: "skill-spell", name: check.label, isSkillOnly: true, isSpellOnly: false };
+      model.target.token.setTarget(true, { releaseOthers: true });
+      await performAttack(GURPS, { ...roll, blindroll: rollIsBlind(event),
+        desc: `GCO · ${label}`, mod: modifier ? String(modifier) : undefined }, model.token.actor, event);
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Grappling check failed", error);
+      ui.notifications?.warn("Check the sheet and retry the grappling roll.");
+    } finally {
+      this.#busy = null;
+      if (this.rendered) void this.render();
+    }
   }
 
   #editPreparation(input) {
@@ -1412,6 +1498,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   async #openWeapon(event, damage) {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+    if (isGrappling(model.draft)) return;
     const { token, target } = model;
     const prep = !damage && bowPlan(model);
     if (prep?.next) return ui.notifications?.warn(`Complete ${prep.next.label} first.`);
@@ -1481,14 +1568,14 @@ function openPlanner() {
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, AUTO_EXECUTE, {
     name: "Execute plans automatically", scope: "user", config: true, type: Boolean, default: true,
-    hint: "After confirmation, play queued movement and start a direct attack. Damage and End turn stay manual."
+    hint: "After confirmation, play queued movement and start planned checks or a direct attack. Damage and End turn stay manual."
   });
   if (game.system.id !== "gurps") return;
   game.settings.register(MODULE_ID, GRL_ENABLED, { scope: "user", config: false, type: Boolean, default: true });
   game.settings.register(MODULE_ID, GRAPPLING_RULESET, {
     name: "Grappling ruleset", scope: "world", config: true, type: String, restricted: true,
     choices: GRAPPLING_CHOICES, default: "basic",
-    hint: "Choose the ruleset shown to everyone in planner help. Grappling rolls and effects are still resolved at the table.",
+    hint: "Choose the rules references shown in the grappling planner. Resolve opposing rolls and effects at the table.",
     onChange: () => planner?.refresh()
   });
   game.settings.register(MODULE_ID, PLAN_WHISPER, {
