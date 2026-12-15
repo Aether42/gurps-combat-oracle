@@ -3,6 +3,7 @@ import { attackModifiers, attackHandoff, performAttack } from "./attack-modifier
 import { preparation, updatePreparation } from "./preparation.mjs";
 import { GRAPPLING_CHOICES, grapplePlan, isGrappling, readGrappling } from "./grappling.mjs";
 import { changeHold, grappleState } from "./grapple-state.mjs";
+import { MODES, contestMode, contestRows, requestPlan, startContest, contestAction, notifyContest } from "./contests.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   maxRapidFireShots, rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
@@ -24,7 +25,9 @@ const PLAN_RECIPIENT = "planWhisperRecipient";
 const AUTO_EXECUTE = "autoExecute";
 const GRAPPLING_RULESET = "grapplingRuleset";
 function currentGrapple(model) {
-  return grapplePlan(model.token.actor, model.draft, game.settings.get(MODULE_ID, GRAPPLING_RULESET));
+  if (!isGrappling(model.draft)) return null;
+  return grapplePlan(model.token.actor, model.draft, game.settings.get(MODULE_ID, GRAPPLING_RULESET),
+    grappleState(model, game.user.isGM).rows);
 }
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const average = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
@@ -74,6 +77,8 @@ function draftMoveAllowance(model) {
 }
 
 function executionOptions(draft, prep) {
+  // Shared rolls always require an explicit click after maneuver confirmation.
+  if (contestMode(draft)) return { autoAttack: false, autoGrapple: false, offerAuto: Boolean(draft.route) };
   // A Feint must be resolved by the table before its follow-up attack.
   const autoGrapple = isGrappling(draft);
   const autoAttack = !autoGrapple && maneuverActions(draft.maneuver)[0]?.id === "roll";
@@ -262,6 +267,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       prepRoll: TurnPlanner.#rollPreparation,
       prepOverride: TurnPlanner.#overridePreparation,
       grappleRoll: TurnPlanner.#grappleRoll,
+      contest: TurnPlanner.#contest,
       hold: TurnPlanner.#hold,
       planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
@@ -499,7 +505,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const draftActions = grapple ? [{ id: "grappleRoll", label: `Roll ${grapple.label}` }] : maneuverActions(maneuver.id);
     const liveDefenses = defenseActions(currentManeuver);
     const reactions = liveDefenses.filter(action => !draftActions.some(entry => entry.id === action.id));
+    const request = requestPlan(model, grapple);
     const buttons = [...draftActions, ...reactions].map(action => {
+      if (request && ["grappleRoll", "feint"].includes(action.id)) {
+        return { ...action, label: "Roll & request", dataAction: "contest", visible: confirmed,
+          disabled: !canExecute || Boolean(request.reason), reason: canExecute ? request.reason : block };
+      }
       const reason = action.id === "grappleRoll" ? this.#grappleReason(model, grapple)
         : action.id === "roll" ? rollReason : action.id === "damage" ? this.#damageReason(model, attack)
         : this.#maneuverActionReason(model, action, special);
@@ -617,6 +628,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       summary.push(`${grapple.ruleset} · ${grapple.label}`, grapple.check
         ? `${grapple.check.label} · ${grapple.level} · ${grapple.chance} roll success` : "No roll selected");
     }
+    if (summary && request) summary.push(`${MODES.find(mode => mode.id === request.mode).label} · Roll & request shares scores and rolls after confirmation.`);
     if (summary && prep?.enabled) {
       summary.unshift(`${prep.bow.label} · ${prep.completed}/${prep.total} checks complete`);
       for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
@@ -673,6 +685,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       navigation, prep, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       holds: grappleState(model, game.user.isGM),
+      contests: contestRows(model), contestEditing: this.#canRollDefense(model), request,
+      contestModes: choices(MODES, contestMode(draft)),
       recordingGrapple: grapple && draft.grappling.action === "grapple",
       technical: game.settings.get(MODULE_ID, GRAPPLING_RULESET) === "technical",
       holdEditing: !this.#busy && !this.#savingHold,
@@ -749,13 +763,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name === "contestMode" && MODES.some(item => item.id === value)) this.#update({ contestMode: value });
       if (name === "grapplingEnabled") this.#update({ grapplingEnabled: event.target.checked });
-      if (["grappleAction", "grappleBase", "grappleModifier"].includes(name)) {
+      if (["grappleAction", "grappleBase", "grappleModifier", "holdPenalty"].includes(name)) {
         const model = this.#selection();
         const { draft } = model;
         if (!draft || !isGrappling(draft)) return;
-        const change = name === "grappleAction" ? { action: value, base: "", baseLabel: "", modifier: 0 }
-          : name === "grappleBase" ? { base: value, baseLabel: currentGrapple(model).entries.find(entry => entry.id === value)?.label }
+        const change = name === "grappleAction" ? { action: value, base: "", baseLabel: "", modifier: 0, penaltyKey: "" }
+          : name === "grappleBase" ? { base: value, baseLabel: currentGrapple(model).entries.find(entry => entry.id === value)?.label, penaltyKey: "" }
+          : name === "holdPenalty" ? { penaltyKey: event.target.checked ? currentGrapple(model).adjustment?.id : "" }
             : { modifier: number(value) };
         this.#update({ grappling: readGrappling({ ...draft.grappling, ...change }) });
       }
@@ -845,15 +861,63 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#update({ attackChoices: readAttackChoices(choices) });
   }
 
+  static async #contest(event, button) {
+    const initial = this.#selection();
+    if (!initial.key || initial.key !== this.#renderedKey || !this.#canRollDefense(initial) || this.#savingHold) return;
+    const { operation } = button.dataset;
+    const starting = !operation;
+    if (starting && !this.#canExecute(initial)) return;
+    if (starting || ["reply", "repeat"].includes(operation)) {
+      const mode = game.settings.settings?.has("core.messageMode") ? "messageMode" : "rollMode";
+      if (rollIsBlind(event) || ["blind", "gm", "self", "blindroll", "gmroll", "selfroll"].includes(game.settings.get("core", mode))) {
+        return ui.notifications.warn("Contests require public rolls. Use a solo check for private rolls.");
+      }
+    }
+    const score = ["reply", "points"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
+    if (operation === "points" && (!Number.isSafeInteger(score) || score < 1 || score > Number(button.dataset.limit))) {
+      return ui.notifications.warn("Enter a positive whole CP change within the available points.");
+    }
+    if (operation === "reply" && (!Number.isSafeInteger(score) || score < 3)) {
+      return ui.notifications.warn("Enter a whole effective score of at least 3.");
+    }
+    const live = () => {
+      const model = this.#selection();
+      if (model.key !== initial.key || model.turn !== initial.turn || !model.combat.active || !model.combat.started
+        || (game.paused && !game.user.isGM) || (!game.user.isGM && !model.combatant.isOwner)) return null;
+      return model;
+    };
+    const plan = () => {
+      const model = live();
+      if (!model || !this.#onTurn(model) || this.#confirmedManeuver(model) !== model.draft.maneuver
+        || model.token.actor.system.conditions.maneuver !== model.draft.maneuver) return null;
+      return { model, plan: requestPlan(model, currentGrapple(model)) };
+    };
+    this.#busy = "Updating contest…";
+    try {
+      const saved = starting ? await startContest(plan()?.plan, plan)
+        : await contestAction(live, button.dataset, score);
+      if (!saved) ui.notifications.warn("Contest changed or unavailable. Review the current participants and rolls.");
+      else if (operation !== "close" && this.#selection().key === initial.key) this.#focusSection = "contests";
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Contest update failed", error);
+      ui.notifications.warn("Could not save the contest. Check combatant permissions and try again.");
+    } finally {
+      this.#busy = null;
+      void this.render();
+    }
+  }
+
   static #planHold(_event, button) {
     const model = this.#selection();
     if (!model.key || model.key !== this.#renderedKey || this.#busy || this.#confirmedManeuver(model)) return;
     const row = grappleState(model, game.user.isGM).rows.find(item => item.id === button.dataset.id);
     if (!row) return;
+    const action = row.incoming ? "escape" : button.dataset.follow ?? "grapple";
+    if (row[action]) return;
     this.#pickerKey = null;
     this.#focusSection = "attack";
     this.#update({ maneuver: "attack", targetId: row.targetId, locationId: "Torso",
-      grapplingEnabled: true, grappling: readGrappling({ action: row.incoming ? "escape" : "grapple" }) });
+      grapplingEnabled: true, grappling: readGrappling({ action }) });
   }
 
   static async #hold(_event, button) {
@@ -1142,7 +1206,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const model = this.#selection();
     if (!model.key || model.key !== this.#renderedKey || !this.#canExecute(model)) return;
     const plan = currentGrapple(model);
-    if (!plan) return;
+    if (!plan || contestMode(model.draft)) return;
     const reason = this.#grappleReason(model, plan);
     if (reason) return ui.notifications?.warn(reason);
     const { check, label, modifier } = plan;
@@ -1471,6 +1535,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const action = liveDefense ? (this.#canRollDefense(model) ? liveDefense : null)
       : (this.#canExecute(model) ? maneuverActions(draft.maneuver).find(entry => entry.id === button.dataset.id && !entry.formula) : null);
     if (!action || ["roll", "damage"].includes(action.id)) return;
+    if (action.id === "feint" && contestMode(draft)) return;
     const { actor } = token;
     const special = {
       spell: action.id === "spell" && getSpells(actor).find(entry => entry.id === draft.spellId),
@@ -1616,7 +1681,7 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, GRAPPLING_RULESET, {
     name: "Grappling ruleset", scope: "world", config: true, type: String, restricted: true,
     choices: GRAPPLING_CHOICES, default: "basic",
-    hint: "Choose grappling references. Technical Grappling also shows control points. Resolve opposing rolls and effects at the table.",
+    hint: "Choose grappling references. Technical Grappling also shows control points. Choose solo checks or shared contests in the planner.",
     onChange: () => planner?.refresh()
   });
   game.settings.register(MODULE_ID, PLAN_WHISPER, {
@@ -1660,7 +1725,10 @@ Hooks.once("init", () => {
     "deleteItem", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect", "updateScene", "updateWall",
     "createWall", "deleteWall", "createRegion", "updateRegion", "deleteRegion", "createRegionBehavior",
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
-    Hooks.on(hook, () => planner?.refresh());
+    Hooks.on(hook, (...args) => {
+      if (hook === "updateCombatant") notifyContest(...args);
+      planner?.refresh();
+    });
   }
 });
 

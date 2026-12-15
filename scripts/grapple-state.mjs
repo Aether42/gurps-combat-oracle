@@ -6,11 +6,13 @@ function pair(holder, held, opponent, incoming, gm) {
   const flag = `grapple_${held.id}`;
   const record = holder.getFlag?.(MODULE_ID, flag);
   const points = Number.isSafeInteger(record?.points) && record.points >= 0 ? record.points : 0;
+  const pin = record?.pin === true;
+  const lock = record?.lock === true;
   return {
     id: `${holder.id}:${held.id}`, flag, holder, incoming, name: opponent.name,
     targetId: opponent.id, editable: Boolean(gm || holder.isOwner),
-    active: Boolean(record), points, round: record?.round,
-    revision: record ? `${record.round}:${points}` : ""
+    active: Boolean(record), points, pin, lock, round: record?.round,
+    revision: record ? `${record.version ?? record.id ?? record.round}:${points}${pin ? ":pin" : ""}${lock ? ":lock" : ""}` : ""
   };
 }
 
@@ -44,17 +46,21 @@ export async function changeHold(model, user, technical, { id, revision, operati
     await holder.unsetFlag(MODULE_ID, flag);
     return !holder.getFlag(MODULE_ID, flag);
   }
-  let points = 0;
-  if (!start) {
+  let { points, pin, lock } = row;
+  if (operation === "pin") pin = !pin;
+  else if (operation === "lock") lock = !lock;
+  else if (!start || value != null) {
     if (!technical) return false;
     if (operation === "add") points = row.points + 1;
     else if (operation === "subtract") points = row.points - 1;
-    else if (operation === "set" && /^\d+$/.test(value)) points = Number(value);
+    else if ((start || operation === "set") && /^\d+$/.test(value)) points = Number(value);
     else return false;
     if (!Number.isSafeInteger(points) || points < 0) return false;
   }
   const round = start ? (model.combat.round ?? 0) : row.round;
-  await holder.setFlag(MODULE_ID, flag, { round, points });
+  const version = foundry.utils.randomID();
+  const record = { round, points, pin, lock, version, id: start ? version : holder.getFlag(MODULE_ID, flag)?.id ?? version };
+  await holder.setFlag(MODULE_ID, flag, record);
   const saved = holder.getFlag(MODULE_ID, flag);
-  return saved?.points === points && saved.round === round;
+  return saved?.version === version && saved.points === points && saved.round === round && saved.pin === pin && saved.lock === lock;
 }

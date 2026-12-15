@@ -21,6 +21,23 @@ test("the named technique takes priority and all three books offer relevant topi
   }
 });
 
+test("technical DX adjustment uses the selected incoming hold at ST 10 and expires with its revision", () => {
+  const subject = { system: { attributes: { ST: { value: 10 }, DX: { value: 12 } } } };
+  const plan = { ...draft, targetId: "foe", grappling: { action: "escape", base: "DX" } };
+  const rows = [{ id: "other", targetId: "third", incoming: true, points: 10 },
+    { id: "out", targetId: "foe", incoming: false, points: 8 },
+    { id: "in", targetId: "foe", incoming: true, revision: "one", points: 5 }];
+  const read = () => grapplePlan(subject, plan, "technical", rows);
+  assert.equal(read().adjustment.amount, -2);
+  plan.grappling.penaltyKey = read().adjustment.id;
+  assert.equal(read().level, 10);
+  rows[2].revision = "two";
+  assert.equal(read().level, 12);
+  assert.equal(grapplePlan(subject, plan, "martialArts", rows).adjustment.amount, -4);
+  rows.pop();
+  assert.equal(read().adjustment, null);
+});
+
 test("GRL matches qualified skill names and edition-specific techniques", () => {
   const rows = [
     { Rule: "Judo, DX/Hard, Grappling Skill, No Default", Book: "Basic", Category: ["Skills"], Page: 203, Link: "B203" },

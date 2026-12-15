@@ -19,6 +19,18 @@
   </section>
 {{/inline}}
 
+{{#*inline "gcoContestMode"}}
+  <div class="gco-fields">
+    <label>Resolution<select name="contestMode" {{#unless editing}}disabled{{/unless}}>
+      {{#each contestModes}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+    </select></label>
+    {{#if request}}
+      <p class="gco-muted">After confirmation, Roll &amp; request shares both scores and 3d6 rolls with the encounter. No Game Aid bucket or tagged effects.</p>
+      {{#if request.reason}}<p class="gco-missing">{{request.reason}}</p>{{else}}<strong>Roll against {{request.score}}</strong>{{/if}}
+    {{/if}}
+  </div>
+{{/inline}}
+
 {{#*inline "gcoTargetPicker"}}
   <section data-section="target" class="gco-target-box" aria-label="{{label}}">
     <button class="gco-target-toggle" type="button" data-action="picker" aria-controls="gco-picker" aria-expanded="{{#if open}}true{{else}}false{{/if}}" {{#unless editing}}disabled{{/unless}}>
@@ -95,6 +107,56 @@
       {{/if}}
     </header>
 
+    {{#if contests.length}}
+      <section class="gco-grapple" data-section="contests" aria-label="Contests" tabindex="-1">
+        <h3>Contests</h3>
+        {{#each contests}}
+          <div class="gco-contest gco-hold" data-request="{{id}}">
+            {{#if unavailable}}<p>Opponent unavailable.</p>{{else}}
+              <strong>{{label}} · {{mode}}</strong>
+              <span>{{a}} · {{first.text}}</span>
+              {{#if second}}<span>{{b}} · {{second.text}}</span>{{else if override}}<span>{{b}} · No response</span>{{/if}}
+              <strong role="status">{{verdict}}{{#if override}} · GM ruling{{/if}}</strong>
+              {{#if ../contestEditing}}
+                {{#if canReply}}
+                  <small>Include all modifiers. Your score and 3d6 roll are shared with the encounter.</small>
+                  <div class="gco-points">
+                    <label>Score <input type="number" min="3" step="1" aria-label="Effective score for {{b}}"></label>
+                    <button type="button" data-action="contest" data-operation="reply" data-id="{{id}}">Roll response</button>
+                  </div>
+                {{/if}}
+                {{#if repeat}}<button type="button" data-action="contest" data-operation="repeat" data-id="{{id}}">Roll next attempt</button>{{/if}}
+                {{#if changed}}<small class="gco-missing">Hold or ruleset changed. Review the result manually.</small>{{/if}}
+                {{#if hold}}
+                  {{#if cp}}
+                    <small>{{other.name}} · {{hold.points}} CP now. Enter the agreed change.</small>
+                    <div class="gco-points">
+                      <label>CP <input type="number" min="1" step="1" {{#if incoming}}max="{{hold.points}}"{{/if}} aria-label="Control point change"></label>
+                      <button type="button" data-action="contest" data-operation="points" data-id="{{id}}" data-revision="{{hold.revision}}" {{#if incoming}}data-limit="{{hold.points}}" {{#unless hold.points}}disabled{{/unless}}{{/if}}>{{#if incoming}}Reduce CP{{else if existing}}Add CP{{else}}Confirm with CP{{/if}}</button>
+                    </div>
+                  {{/if}}
+                  {{#if showEffect}}
+                    <button type="button" data-action="contest" data-operation="apply" data-id="{{id}}" data-revision="{{hold.revision}}">{{effectLabel}}{{#if cp}}{{#unless incoming}} at 0 CP{{/unless}}{{/if}} · {{other.name}}</button>
+                  {{/if}}
+                {{/if}}
+                {{#if gm}}
+                  <details><summary>GM ruling</summary>
+                    <div class="gco-hold-actions">
+                      <button type="button" data-action="contest" data-operation="first" data-id="{{id}}">{{a}} wins</button>
+                      <button type="button" data-action="contest" data-operation="second" data-id="{{id}}">{{b}} wins</button>
+                      <button type="button" data-action="contest" data-operation="tie" data-id="{{id}}">Tie</button>
+                      {{#if override}}<button type="button" data-action="contest" data-operation="reset" data-id="{{id}}">Clear ruling</button>{{/if}}
+                    </div>
+                  </details>
+                {{/if}}
+              {{else}}<small>Resume play to respond.</small>{{/if}}
+            {{/if}}
+            {{#if canClose}}<button type="button" data-action="contest" data-operation="close" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Close contest</button>{{/if}}
+          </div>
+        {{/each}}
+      </section>
+    {{/if}}
+
     {{#if holds.rows.length}}
       <section class="gco-grapple" data-section="holds" aria-label="Active grapples" tabindex="-1">
         <h3>Active grapples</h3>
@@ -102,6 +164,8 @@
           <div class="gco-hold">
             <div><strong>{{#if incoming}}Held by{{else}}Holding{{/if}} {{name}}</strong>
               <small class="gco-muted">{{#if round}}since round {{round}}{{else}}before round 1{{/if}}</small></div>
+            {{#if pin}}<strong>Pin active</strong>{{/if}}
+            {{#if lock}}<strong>Arm Lock active</strong>{{/if}}
             {{#if ../technical}}
               {{#if editable}}
                 <div class="gco-points">
@@ -118,6 +182,24 @@
                 <button type="button" data-action="hold" data-operation="release" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../holdEditing}}disabled{{/unless}}>Release</button>
               {{else}}<small class="gco-muted">The holder or GM can release this grapple.</small>{{/if}}
             </div>
+            {{#unless incoming}}
+              <details>
+                <summary>Conditions and follow-ups</summary>
+                {{#if editable}}
+                  <div class="gco-hold-actions">
+                    <button type="button" data-action="hold" data-operation="pin" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../holdEditing}}disabled{{/unless}}>{{#if pin}}Clear pin{{else}}Record pin{{/if}}</button>
+                    <button type="button" data-action="hold" data-operation="lock" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../holdEditing}}disabled{{/unless}}>{{#if lock}}Clear arm lock{{else}}Record arm lock{{/if}}</button>
+                  </div>
+                {{/if}}
+                {{#if ../maneuverEditing}}
+                  <div class="gco-hold-actions">
+                    {{#unless pin}}<button type="button" data-action="planHold" data-id="{{id}}" data-follow="pin">Plan Pin</button>{{/unless}}
+                    {{#unless lock}}<button type="button" data-action="planHold" data-id="{{id}}" data-follow="lock">Plan Arm Lock</button>{{/unless}}
+                    <button type="button" data-action="planHold" data-id="{{id}}" data-follow="takedown">Plan Takedown</button>
+                  </div>
+                {{/if}}
+              </details>
+            {{/unless}}
           </div>
         {{/each}}
       </section>
@@ -234,6 +316,7 @@
           <option value="">Choose a combat skill</option>
           {{#each feintSkills}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}} ({{level}})</option>{{/each}}
         </select></label>
+        {{> gcoContestMode}}
       </div>
     {{/if}}
 
@@ -257,8 +340,16 @@
             <option disabled value="" {{#unless grapple.check}}selected{{/unless}}>Choose skill or attribute</option>
             {{#each grapple.entries}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}} ({{level}})</option>{{/each}}
           </select></label>
-          <label>Modifier<input type="number" step="1" name="grappleModifier" value="{{grapple.modifier}}" {{#unless editing}}disabled{{/unless}}></label>
+          <label>Modifier<input type="number" step="1" name="grappleModifier" value="{{grapple.manual}}" {{#unless editing}}disabled{{/unless}}></label>
         </div>
+        {{#if grapple.guidance}}<p class="gco-muted">{{grapple.guidance}}</p>{{/if}}
+        {{#if grapple.adjustment.manual}}<p class="gco-muted">{{grapple.adjustment.manual}}</p>
+        {{else if grapple.adjustment}}
+          <label class="gco-grapple-switch"><input type="checkbox" name="holdPenalty" {{#if grapple.adjustment.enabled}}checked{{/if}} {{#unless editing}}disabled{{/unless}}>
+            Apply {{grapple.adjustment.amount}} {{grapple.adjustment.attribute}} from {{grapple.adjustment.name}}’s hold</label>
+          <small>Only if the check uses this attribute and the penalty is missing. Total modifier {{grapple.modifier}}.</small>
+        {{/if}}
+        {{> gcoContestMode}}
         <p>{{grapple.prompt}}</p>
         {{#if recordingGrapple}}
           {{#if holds.candidate}}
@@ -270,7 +361,7 @@
             <p class="gco-muted">Recording a hold requires two visible combatants in this encounter and permission to edit the holder.</p>
           {{/if}}
         {{/if}}
-        {{#if grapple.technical}}<p class="gco-muted">Update control points under Active grapples. Enter agreed modifiers separately.</p>{{/if}}
+        {{#if grapple.technical}}<p class="gco-muted">Confirm CP changes in Contests or edit totals under Active grapples.</p>{{/if}}
         <p class="gco-muted">Check eligibility and distance with the GM. Enter only modifiers missing from the Game Aid.</p>
         {{#if grapple.lookup}}
           <div class="gco-grapple-links"><strong>Rules</strong>{{#each grapple.references}}<span>{{> gcoTerm this}} <small>{{pages}}</small></span>{{/each}}</div>
@@ -469,7 +560,8 @@
           {{#if prep.next}}<p>Run pending checks after movement. A failed or canceled check stops the plan.</p>{{/if}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
           {{else if selected.route}}<p>No move queued. Choose Keep editing, then Use suggested path or Plot path to move first.</p>{{/if}}
-          {{#if grapple}}<p>Roll your side only. Confirm eligibility and distance before executing.</p>
+          {{#if request}}<p>Choose Roll &amp; request after movement.</p>
+          {{else if grapple}}<p>Roll your side only. Confirm eligibility and distance before executing.</p>
           {{else if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
           {{else}}<p>Other actions stay manual.</p>{{/if}}
         {{else}}
@@ -492,7 +584,7 @@
     {{#if grapple}}
       <div class="gco-forecast">
         <strong>{{grapple.label}}{{#if grapple.check}} · {{grapple.check.label}} {{grapple.level}} · {{grapple.chance}} roll success{{/if}}</strong>
-        <p class="gco-muted">Before bucket and tagged effects. Resolve opposition separately.</p>
+        <p class="gco-muted">{{#if request}}Shared contest · no bucket or tagged effects.{{else}}Before bucket and tagged effects. Resolve opposition separately.{{/if}}</p>
       </div>
     {{/if}}
     {{#if attackPlan}}

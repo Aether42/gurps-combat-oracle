@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ROLL_CHECK } from "../scripts/maneuver-effects.mjs";
+import { check, outcome, notifyContest } from "../scripts/contests.mjs";
 
 // Exercise the registered Foundry actions without a browser or a running world.
 let fixtureId = 0;
@@ -43,7 +44,7 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
   };
   Object.assign(globalThis, {
     foundry: { applications: { api: { ApplicationV2, HandlebarsApplicationMixin: base => base } },
-      utils: { getProperty: () => entry } },
+      utils: { getProperty: () => entry, randomID: () => crypto.randomUUID(), escapeHTML: text => text } },
     ui: { notifications: { warn: message => warnings.push(message), error: assert.fail } },
     GURPS: { performAction(action) { calls.push(action.type); }, findAttack: () => entry },
     Hooks: { on(name, fn) { hooks[name] = fn; }, once(name, fn) { hooks[name] = fn; } },
@@ -120,6 +121,246 @@ async function setupHolds() {
   });
   return Object.assign(world, { pc, foe, holds, hold });
 }
+
+test("contest results compare success before margin and distinguish ties from retries", () => {
+  assert.equal(outcome("quick", check(18, 17), check(10, 10)), "second");
+  assert.equal(outcome("quick", check(10, 12), check(12, 16)), "first");
+  assert.equal(outcome("quick", check(10, 8), check(12, 10)), "tie");
+  assert.equal(outcome("regular", check(12, 8), check(12, 9)), "repeat");
+  assert.equal(outcome("regular", check(10, 13), check(11, 14)), "repeat");
+  assert.equal(outcome("regular", check(10, 9), check(11, 14)), "first");
+  assert.equal(check(12, 19), null);
+  assert.equal(check(2, 3), null);
+});
+
+async function setupContest(mode = "quick", kind = "grapple") {
+  const world = await setupHolds();
+  const { pc, foe, combat, token, guard, action, planner, edit, chooseManeuver } = world;
+  Object.assign(token, { id: "hero", name: "Aldric", visible: true });
+  canvas.tokens.placeables.push(token);
+  guard.document.parent = canvas.scene;
+  guard.document.getFlag = () => undefined;
+  guard.actor.name = "Guard";
+  guard.actor.system.conditions = { maneuver: "attack" };
+  pc.parent = combat;
+  const totals = [9, 11, 8, 14];
+  foundry.dice = { Roll: class {
+    constructor(formula) { assert.equal(formula, "3d6"); }
+    async evaluate() { return { total: totals.shift() }; }
+  } };
+  const select = async incoming => {
+    foe.isOwner = guard.isOwner = guard.actor.isOwner = incoming;
+    pc.isOwner = token.isOwner = token.actor.isOwner = !incoming;
+    const context = await planner._prepareContext();
+    planner._onRender({ ...context, target: null, selected: null }, {});
+    return context.contests[0];
+  };
+  const contest = (operation, id, value, revision) => action("contest", {
+    dataset: { id, operation, revision }, closest: () => ({ querySelector: () => ({ value }) })
+  });
+  if (kind === "feint") {
+    GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, feint: {} }) };
+    chooseManeuver("feint");
+    edit("", "feintSkill", "skills.a");
+  } else {
+    edit("", "grappleAction", kind);
+    edit("", "grappleBase", "skills.a");
+  }
+  edit("", "contestMode", mode);
+  action("use");
+  await action("confirm");
+  return Object.assign(world, { totals, select, contest });
+}
+
+test("a shared roll waits for consent, accepts one off-turn response and requires explicit hold confirmation", async () => {
+  const { pc, foe, totals, select, contest, calls, planner } = await setupContest();
+  assert.deepEqual(calls, []);
+  assert.equal((await planner._prepareContext()).buttons[0].dataAction, "contest");
+  await Promise.all([contest(), contest()]);
+  const incoming = await select(true);
+  assert.equal(incoming.canReply, true);
+  let notices = 0;
+  ui.notifications.info = () => notices++;
+  notifyContest(pc, { flags: { "gurps-combat-oracle": { contest: pc.flags.contest } } });
+  assert.equal(notices, 1);
+  await contest("reply", incoming.id, "0");
+  await contest("first", incoming.id);
+  await contest("close", incoming.id);
+  await contest("reply", incoming.id, "12");
+  await contest("reply", incoming.id, "12");
+  assert.equal(totals.length, 2);
+  assert.equal(foe.flags.reply_pc.score, 12);
+  const row = await select(false);
+  assert.equal(row.verdict, "Aldric wins");
+  assert.equal(row.override, false);
+  assert.deepEqual([row.first.margin, row.second.margin], [5, 1]);
+  assert.equal(pc.flags.grapple_foe, undefined);
+  await contest("apply", row.id, null, row.hold.revision);
+  assert.equal(pc.flags.grapple_foe.points, 0);
+  await contest("close", row.id);
+  assert.equal(await select(true), undefined);
+});
+
+test("regular Feint retries invalidate previous replies and permit GM adjudication", async () => {
+  const { pc, select, contest } = await setupContest("regular", "feint");
+  await contest();
+  const first = await select(true);
+  assert.equal(first.label, "Feint");
+  await contest("reply", first.id, "12");
+  const row = await select(false);
+  assert.ok(row.repeat);
+  await contest("repeat", first.id);
+  const retry = await select(true);
+  assert.notEqual(retry.id, first.id);
+  await contest("reply", first.id, "12");
+  assert.ok((await select(true)).canReply);
+  game.user.isGM = true;
+  await contest("second", retry.id);
+  assert.equal((await select(true)).verdict, "Guard wins");
+  await contest("reset", retry.id);
+  await contest("reply", retry.id, "11");
+  const result = await select(false);
+  assert.equal(result.verdict, "Aldric wins");
+  assert.equal(result.hold, null);
+  assert.equal(pc.flags.contest.ruling, "");
+});
+
+test("a won escape can release only the original hold with the holder's approval", async () => {
+  const { foe, select, contest } = await setupContest("quick", "escape");
+  foe.flags.grapple_pc = { round: 1, points: 2, id: "original" };
+  await contest();
+  const { id } = await select(true);
+  await contest("reply", id, "10");
+  const row = await select(true);
+  assert.equal(row.hold.revision, "original:2");
+  foe.flags.grapple_pc.id = "replacement";
+  await contest("apply", id, null, row.hold.revision);
+  assert.ok(foe.flags.grapple_pc);
+  foe.flags.grapple_pc.id = "original";
+  await contest("apply", id, null, row.hold.revision);
+  assert.equal(foe.flags.grapple_pc, undefined);
+});
+
+test("private rolls, a hidden target and a canceled mid-roll request cannot publish contest results", async () => {
+  const { guard, totals, pc, foe, select, contest } = await setupContest();
+  const get = game.settings.get;
+  game.settings.settings = new Set(["core.messageMode"]);
+  game.settings.get = (scope, key) => key === "messageMode" ? "blind" : get(scope, key);
+  await contest();
+  game.settings.get = get;
+  guard.visible = false;
+  await contest();
+  assert.equal(totals.length, 4);
+  guard.visible = true;
+  await contest();
+  const row = await select(true);
+  foundry.dice.Roll.prototype.evaluate = async () => { delete pc.flags.contest; return { total: 10 }; };
+  await contest("reply", row.id, "12");
+  assert.equal(foe.flags.reply_pc, undefined);
+});
+
+test("a technical win starts a hold with agreed CP or increases one, once per request", async () => {
+  for (const initial of [0, 5]) {
+    const { pc, contest, select } = await setupContest();
+    if (initial) pc.flags.grapple_foe = { round: 1, points: initial, lock: true };
+    await contest();
+    const { id } = await select(true);
+    await contest("reply", id, "10");
+    const row = await select(false);
+    assert.ok(row.cp);
+    assert.equal(row.showEffect, !initial);
+    await contest("points", id, "-1", row.hold.revision);
+    await contest("points", id, "2.5", row.hold.revision);
+    assert.equal(pc.flags.grapple_foe?.points ?? 0, initial);
+    await contest("points", id, "3", row.hold.revision);
+    await contest("points", id, "3", row.hold.revision);
+    assert.equal(pc.flags.grapple_foe.points, initial + 3);
+    assert.equal(pc.flags.grapple_foe.lock, Boolean(initial));
+    assert.equal((await select(false)).hold, null);
+  }
+});
+
+test("a technical escape reduces CP without releasing the opponent or allowing a second effect", async () => {
+  const { foe, contest, select } = await setupContest("quick", "escape");
+  foe.flags.grapple_pc = { round: 1, points: 4, pin: true };
+  await contest();
+  const { id } = await select(true);
+  await contest("reply", id, "10");
+  const { hold } = await select(true);
+  await contest("points", id, "5", hold.revision);
+  assert.equal(foe.flags.grapple_pc.points, 4);
+  await contest("points", id, "4", hold.revision);
+  await contest("apply", id, null, hold.revision);
+  assert.equal(foe.flags.grapple_pc.points, 0);
+  assert.equal(foe.flags.grapple_pc.pin, true);
+});
+
+test("confirmed conditions persist on the correct hold and require an unchanged ruleset", async () => {
+  for (const kind of ["pin", "lock"]) {
+    const world = await setupContest("quick", kind);
+    const { pc, select, contest, holds, hold } = world;
+    world.rules = "martialArts";
+    pc.flags.grapple_foe = { round: 1, points: 5 };
+    await contest();
+    const { id } = await select(true);
+    await contest("reply", id, "10");
+    const row = await select(false);
+    assert.equal(row.effect, kind);
+    assert.equal(row.cp, false);
+    world.rules = "technical";
+    assert.ok((await select(false)).changed);
+    await contest("apply", id, null, row.hold.revision);
+    assert.ok(!pc.flags.grapple_foe[kind]);
+    world.rules = "martialArts";
+    await contest("apply", id, null, row.hold.revision);
+    await select(true);
+    const incoming = (await holds()).rows[0];
+    assert.ok(incoming.incoming && incoming[kind]);
+    await hold(kind, incoming);
+    assert.equal(pc.flags.grapple_foe[kind], true);
+    await select(false);
+    await hold(kind, (await holds()).rows[0]);
+    assert.equal(pc.flags.grapple_foe[kind], false);
+    assert.equal(pc.flags.grapple_foe.points, 5);
+  }
+});
+
+test("the selected hold adjustment is opt-in, added once, and invalidated when the record changes", async () => {
+  const world = await setupHolds();
+  const { foe, planner, edit, action, calls } = world;
+  foe.flags.grapple_pc = { round: 1, points: 7 };
+  edit("", "grappleBase", "ST");
+  edit("", "grappleModifier", "1");
+  const plan = async () => (await planner._prepareContext()).grapple;
+  assert.equal((await plan()).level, 14);
+  edit("", "holdPenalty", true);
+  assert.equal((await plan()).level, 11);
+  assert.equal((await plan()).manual, 1);
+  edit("", "contestMode", "quick");
+  assert.equal((await planner._prepareContext()).request.score, 11);
+  foe.flags.grapple_pc.points = 8;
+  assert.equal((await plan()).level, 14);
+  edit("", "grappleBase", "DX");
+  assert.ok((await plan()).adjustment.manual);
+  world.rules = "basic";
+  edit("", "holdPenalty", true);
+  assert.equal((await plan()).level, 8);
+  edit("", "contestMode", "");
+  action("use");
+  await action("confirm");
+  assert.deepEqual(calls, ["target", ["attribute", "DX", "-3"]]);
+});
+
+test("follow-ups respect recorded conditions without restricting manual plans", async () => {
+  const { pc, action, planner, edit } = await setupHolds();
+  pc.flags.grapple_foe = { round: 1, points: 3, pin: true };
+  const follow = id => action("planHold", { dataset: { id: "pc:foe", follow: id } });
+  follow("lock");
+  follow("pin");
+  assert.equal((await planner._prepareContext()).grapple.label, "Arm Lock");
+  edit("", "grappleAction", "pin");
+  assert.match((await planner._prepareContext()).grapple.guidance, /already recorded/);
+});
 
 test("recorded holds survive rounds, document reload, plan changes and switching rulesets", async () => {
   const world = await setupHolds();

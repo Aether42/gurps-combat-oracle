@@ -13,7 +13,7 @@ export function newDraft() {
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
     pinned: null, defenseType: "none", defenseScore: null, spellId: "", spellTargetId: "", spellFilter: "",
     feintSkill: "", posture: "", readyBow: "", preparations: {},
-    grapplingEnabled: false, grappling: readGrappling()
+    grapplingEnabled: false, grappling: readGrappling(), contestMode: ""
   };
 }
 
@@ -60,6 +60,7 @@ export class Drafts {
       }
       if (maneuverId(data?.maneuver)) draft.maneuver = data.maneuver;
       draft.grapplingEnabled = data?.grapplingEnabled === true;
+      if (["quick", "regular"].includes(data?.contestMode)) draft.contestMode = data.contestMode;
       draft.grappling = readGrappling(data?.grappling);
       if (typeof data?.readyBow === "string") draft.readyBow = data.readyBow;
       if (data?.preparations && typeof data.preparations === "object" && !Array.isArray(data.preparations)) {

@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.16
+## First turn in dev.18
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -32,17 +32,40 @@ The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grap
 1. Choose **Attack → Grappling** in either view and select a visible opponent. The **Grapple** shortcut opens the action panel. Turning Grappling off restores the regular attack options.
 2. Choose **Grapple**, **Judo Throw**, **Takedown**, **Pin**, **Break Free** or **Arm Lock**. Review the relevant rule links or use the listed topics if GRL is unavailable. Martial Arts includes Basic references. Technical Grappling includes control point and contest references.
 3. Check the suggested sheet entry or choose a skill, ST or DX. For example, Judo Throw suggests the named technique when available, then Judo. Enter the signed adjustment agreed at the table, excluding modifiers already supplied by the Game Aid. Changing the action clears the previous modifier. The percentage estimates your own roll before bucket and tagged effects. It does not predict winning a contest.
-4. Review eligibility and distance with the GM. **Execute plan** plays queued movement and opens one Game Aid check for your character. For a separate roll button, clear **Execute automatically** before confirming. Resolve opposing rolls, damage and effects at the table.
+4. Review eligibility and distance with the GM. With **Solo · Game Aid**, **Execute plan** plays queued movement and opens one check for your character. For a separate roll button, clear **Execute automatically** before confirming. Choose a shared contest below when the table calls for one.
+
+### Shared contests
+
+1. In **Grappling**, **Feint** or **All-Out Attack (Feint)**, choose a visible opponent in the encounter and select your check. Set **Resolution** to **Quick Contest** or **Regular Contest**. Leave it on **Solo · Game Aid** for a private roll or ordinary defense.
+2. Confirm the maneuver, check your effective score and click **Roll & request**. Automatic movement can still run first. GCO uses Foundry 3d6 and shares both scores and rolls as encounter data, independent of the plan whisper. Private roll modes block shared rolls. The initiator uses the selected sheet level plus any grappling modifier. Game Aid bucket and tagged adjustments do not apply.
+3. The opponent’s owner or GM selects the responding token and opens GCO. Under **Contests**, enter the effective score including modifiers and choose **Roll response**, even off turn. The GM can respond for an NPC.
+4. Both participants see the rolls, margins and result. Quick Contests compare success, then margins. Equal margins with the same success status tie. In a Regular Contest, when both succeed or both fail, the initiator can choose **Roll next attempt** when the table is ready. This starts a fresh pair of rolls.
+5. Use **GM ruling** to choose either winner or a tie, or clear the ruling to restore the calculated result. Check special cases and action-specific effects at the table. For a winning Grapple or Break Free, select the holder to **Confirm grapple** or **Confirm release**. A ruling never changes a hold by itself. Changing a ruling after applying a hold requires a manual correction.
+6. The initiator or GM can **Close contest** to clear the panel and allow a new request. Each combatant can initiate one open contest and respond to several. Requests survive reloads. A closed request’s last reply can remain on the responding combatant until replaced. No contest advances initiative, applies a Feint penalty or adjusts control points automatically.
 
 ### Active grapples
 
 After the table confirms a hold, select **Attack → Grappling → Grapple**, choose a visible opponent in the encounter and click **Record grapple**. Rolling alone never creates or removes a hold. Both participants see **Active grapples** across turns, maneuver changes and reloads. Each holder can track multiple opponents, including mutual holds.
 
 - **Plan follow-up** opens the action selector for that opponent. **Plan Break Free** selects the holder and Break Free. These shortcuts edit the draft before confirmation and reset the grappling check and modifier.
-- In **Technical Grappling**, use **+1**, **−1**, or enter a nonnegative whole number and click **Set**. Each direction has its own control point total. Switching rulesets hides the totals and preserves them. Apply agreed roll modifiers manually.
+- Open **Conditions and follow-ups** on a hold you control. Record or clear **Pin** and **Arm Lock** independently. Both sides see active conditions. The shortcuts skip conditions already recorded. The full action menu remains available for exceptions. Releasing the hold clears its conditions.
+- In **Technical Grappling**, use **+1**, **−1**, or enter a nonnegative whole number and click **Set**. Each direction has its own control point total. Switching rulesets hides the totals and preserves them.
 - The holder’s owner or GM can edit points and click **Release** when the hold ends, including after a successful escape. Zero points leaves the record active.
 
 Records are shared encounter data stored as flags on the holding combatant. Only visible pairs appear in the planner. Removing a combatant removes its links from view. A new encounter starts empty.
+
+### Applying a contest result
+
+Select the holder after a win. Confirm a Pin or Arm Lock on an existing hold, or use **Confirm with CP** to create a Technical Grappling hold with the agreed points. For an existing hold, use **Add CP** after a Grapple win. After Break Free, the holder can **Reduce CP** or **Confirm release**. Enter the change, not the new total. The planner applies one change per result and checks the hold and ruleset again before saving. Resolve the CP award separately from the contest margin.
+
+### Optional hold penalties
+
+When the selected opponent holds your character, review the checkbox under **Modifier**. Enable it only if the check uses the indicated attribute and the penalty is missing. The planner combines it with your manual modifier for the forecast, solo roll and shared contest. Changing the hold invalidates the selection.
+
+- **Basic Set** and **Martial Arts** offer the standard −4 DX adjustment. Check any technique or location exceptions with the GM. [Basic and Technical Grappling comparison](https://gamingballistic.com/2014/11/16/raw-grappling-and-technical-grappling-2/)
+- **Technical Grappling** offers −1 ST per complete pair of CP and the corresponding DX adjustment at ST 10. Enter scaled DX penalties at other strengths manually. [Control points and attribute scaling](https://gamingballistic.com/2017/04/26/less-technical-grappling-gurps/)
+
+For skill checks, confirm that the skill uses DX before opting in. GCO uses one selected hold. It leaves combined holds, location effects, posture and character sheet changes to the table.
 
 ### Multi-step plans for bows
 
@@ -88,7 +111,7 @@ The **Maneuver** menu in either view lists the Game Aid’s enabled choices, inc
 ### Maneuver actions
 
 - **Attack** and the applicable All-Out Attack forms offer separate attack and damage rolls. **Move** offers queued movement, and **Do Nothing** offers **End turn**.
-- **Feint** and **All-Out Attack (Feint)** roll the selected sheet combat skill against the planned opponent. Resolve the opponent’s roll and the contest at the table.
+- **Feint** and **All-Out Attack (Feint)** use the selected sheet combat skill. Choose a solo check or shared contest. Resolve any follow-up attack separately.
 - **Concentrate** rolls the selected sheet spell. The Game Aid handles the roll, and the player resolves casting time, costs, and spell effects.
 - **Aim**, **Evaluate**, and **Wait** can set the planned target. Resolve the Wait trigger at the table. **Ready** and **Suppression Fire** open the Game Aid sheet for their actions.
 - **Change Posture** applies the selected posture through the Game Aid. **All-Out Defense** forms offer their corresponding defense rolls while the maneuver is active, including on an opponent’s turn.
@@ -159,7 +182,7 @@ Try Neutral, Friendly, and All in the target picker by changing the Guard’s di
 
 ## Scope and integration
 
-- Drafts live in the current browser profile, keyed by world, user, encounter, and combatant. They survive selection and view changes and reload in the same profile. Shared information is limited to the readiness status and any confirmed plan summary sent by the whisper setting.
+- Drafts live in the current browser profile, keyed by world, user, encounter, and combatant. They survive selection and view changes and reload in the same profile. Readiness, active grapples and contest data use shared combatant flags. Confirmed plan summaries follow the whisper setting.
 - The Game Aid’s sheet data supplies melee and ranged attacks, skill, and hit locations. The forecast uses 3d6, the standard minimum attack skill of 3, and automatic failure on 17 or 18. It uses the configured range strategy for ranged attacks. Custom roll scripts, changes during a dialog and private target data can change the result.
 - Distances use Foundry’s measurement between the tokens’ center cells, or between their centers on a gridless scene. The suggested approach is a planning estimate. Oracle derives draft Move from the Game Aid’s movement mode, encumbrance, conditions, and the selected maneuver. Queued paths use Foundry’s token movement checks. Execution of a confirmed maneuver charges recorded movement for the current turn against its allowance. Foundry and the Game Aid adjudicate occupied spaces and attack conditions during play.
 - Confirming calls the Game Aid Token HUD’s `setManeuver` workflow on the owned combat token. **Play move** uses Foundry’s `TokenDocument.move`. **Roll attack** uses the Game Aid’s native weapon action. Drafting and opening the confirmation leave the current maneuver alone.
