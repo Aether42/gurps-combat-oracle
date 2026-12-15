@@ -1,7 +1,7 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { RESOURCE_MODES, ammoFor, expenditure, inventory, resourceKey, settle, totals, undoExpenditure } from "./resources.mjs";
 import { defenseResult, defenseTarget, defenseView, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
-import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
+import { attackModifiers, attackHandoff, circumstances, performAttack } from "./attack-modifiers.mjs";
 import { preparation, updatePreparation } from "./preparation.mjs";
 import { GRAPPLING_CHOICES, grapplePlan, isGrappling, readGrappling } from "./grappling.mjs";
 import { changeHold, grappleState } from "./grapple-state.mjs";
@@ -168,6 +168,8 @@ function queueView(model, run, contests, effects, route) {
       const prep = bowPlan(live, attack);
       if (prep?.enabled) modifiers.push("Bow preparation");
       modifiers.push(details.options, options.situational && `other ${options.situational}`);
+      for (const [label, amount] of preview.roll?.adjustments.planned ?? []) modifiers.push(`${label} ${amount > 0 ? "+" : ""}${amount}`);
+      if (preview.roll?.adjustments.skipped.length) modifiers.push(`Already included · ${preview.roll.adjustments.skipped.join(", ")}`);
       if (preview.roll) modifiers.push(`${endpoint ? "Endpoint" : "Now"} · skill ${preview.roll.skill}`);
       else reason = preview.reason;
     } else if (!result && !reason) {
@@ -269,11 +271,18 @@ function forecast(model, attack, location, maneuver, measured, effects) {
   const yards = measured * factor;
   if (!weapon.contains(yards)) return { reason: attack.kind === "melee" ? "Outside melee reach" : "Outside weapon range" };
   const modifier = attack.kind === "melee" ? 0 : rangePenalty(yards);
+  const inputs = { ...effects?.circumstances };
+  // Range is already priced by the sheet or handoff. Only send the change in band.
+  if (attack.kind === "ranged" && inputs.speed) {
+    const combined = rangePenalty(yards + inputs.speed);
+    if (combined == null || modifier == null) return { reason: "Range strategy has no band for this speed and distance." };
+    inputs.speed = combined - modifier;
+  }
   const settings = game.settings.get("gurps", "use-tagged-modifiers");
   const defender = target.token.actor;
   const visible = game.user.isGM || defender?.testUserPermission?.(game.user, "OBSERVER");
   const adjustments = attackModifiers({
-    actor: token.actor, target: visible ? defender : null, attack, maneuver, settings,
+    actor: token.actor, target: visible ? defender : null, attack, maneuver, settings, inputs,
     localize: key => game.i18n.localize(key),
     bucket: GURPS.ModifierBucket?.modifierStack?.modifierList, situational: effects?.situational,
     size: visible && settings?.autoAdd && attack.kind === "melee" ? getSizeModifier?.(token, target.token) : null
@@ -284,6 +293,7 @@ function forecast(model, attack, location, maneuver, measured, effects) {
   }
   if (!roll) return { reason: "The sheet needs a skill, hit location penalty, and applicable attack modifiers." };
   roll.unseenTarget = settings?.autoAdd && !visible;
+  roll.ranged = attack.kind === "ranged";
   roll.handoff = attackHandoff(roll, location, effects);
   return { roll };
 }
@@ -455,6 +465,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #applied = new Map();
   #runs = new Map();
   #hits = new Map();
+  #defenseEdits = new Map();
   #receipts = new Map();
   #finishedTurn = new Map();
   #movement = new Map();
@@ -625,7 +636,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const activeManeuver = this.#confirmedManeuver(model);
     const confirmed = Boolean(activeManeuver);
     const contests = contestRows(model);
-    const defenseRequest = defenseView(model);
+    const defenseRequest = defenseView(model, this.#defenseEdits.get(key));
     const run = this.#runs.get(key);
     const maneuverEditing = !this.#busy && !confirmed;
     const movement = this.#movement.get(key);
@@ -727,6 +738,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         return armor ? { ...entry, label: `${entry.label} · DR ${armor.label}` } : entry;
       });
       comparison = {
+        circumstances: circumstances.filter(field => !field.kind || field.kind === attack?.kind).map(({ id, label }) =>
+          ({ id, label: id === "speed" ? "Target speed (yd/s)" : label, speed: id === "speed", value: attackChoices.circumstances[id] ?? "" })),
         situational: attackChoices.situational,
         open: this.#comparisonOpen, pinned: Boolean(draft.pinned),
         options: ATTACK_OPTIONS.filter(option => attackChoices.options.includes(option.id)
@@ -985,6 +998,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name?.startsWith("defense.")) {
+        const model = this.#selection();
+        if (!model.key || model.key !== this.#renderedKey || !this.#canRollDefense(model)) return;
+        const row = defenseView(model, this.#defenseEdits.get(model.key));
+        if (!row?.canReply || row.id !== event.target.dataset.step) return;
+        const field = name.slice(8);
+        if (!Object.hasOwn(row.edits, field)) return;
+        const change = ["retreat", "fencing", "repeat"].includes(field) ? event.target.checked : number(value);
+        this.#defenseEdits.set(model.key, { id: row.id, ...row.edits, [field]: change });
+        return void this.render();
+      }
+      if (name === "circumstance") return this.#editAttackChoices(event.target);
       if (name === "ammoLink" || name === "equipmentState") {
         const model = this.#selection();
         if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
@@ -1082,10 +1107,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     void this.render();
   }
 
-  #editAttackChoices({ name, value, checked }) {
+  #editAttackChoices({ name, value, checked, dataset }) {
     const model = this.#selection();
     if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
     const choices = { ...model.draft.attackChoices };
+    if (name === "circumstance") {
+      const id = dataset.step;
+      if (!circumstances.some(field => field.id === id)) return;
+      choices.circumstances = { ...choices.circumstances, [id]: number(value) };
+    }
     if (name === "attackOption") {
       if (!ATTACK_OPTIONS.some(option => option.id === value)) return;
       choices.options = checked ? [...choices.options, value] : choices.options.filter(id => id !== value);
@@ -1306,7 +1336,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     void this.render();
     try {
       viewEncounter(initial.combat);
-      if (!await respondDefense(live, button.dataset, event)) {
+      if (!await respondDefense(live, button.dataset, event, this.#defenseEdits.get(initial.key))) {
         ui.notifications.warn("Defense unchanged. Check the request and roll history before retrying.");
       }
     } catch (error) {

@@ -289,6 +289,8 @@
 .gco-grapple { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--gco-edge); border-radius: 7px; }
 .gco-grapple .gco-fields label { grid-template-columns: 94px minmax(0, 1fr); }
 .gco-defense-option { display: grid; grid-template-columns: minmax(92px, 2fr) minmax(0, 3fr); align-items: center; gap: 8px; }
+.gco-defense-option small { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.gco-defense .gco-compare-inputs { align-items: center; }
 .gco-defense [role="status"] { color: var(--gco-accent); }
 .gco-hold { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-hold-actions, .gco-points, .gco-points label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }

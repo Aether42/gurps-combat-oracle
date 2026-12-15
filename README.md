@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.23
+## First turn in dev.24
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -60,12 +60,16 @@ Leave **Action queue** empty for the usual single action. To plan several rolls 
 
 1. Select a visible opponent in the same encounter. Enable **Request defense on success** under the attack and hit location. The choice is saved in the draft and captured separately for each queued attack. Leave it off for private rolls or table-managed defense.
 2. Roll publicly through GCO. A successful, matched Game Aid attack opens a shared request. A critical success shows **Hit** and bypasses the prompt. A miss or canceled roll sends nothing. If GCO cannot verify or save a completed attack, resolve it manually and check chat before rolling again.
-3. The defending player or GM selects the responding token and opens GCO. Under **Incoming attack**, choose **Dodge**, **Parry**, **Block** or **No defense**. The prepared score and GCO adjustment appear separately. GCO sends the attack option adjustment once. Review other modifiers, including repeated parry penalties, in the Game Aid dialog. Canceling leaves the request open.
+3. The defending player or GM selects the responding token and opens GCO. Under **Incoming attack**, review the effective scores and success chances for **Dodge**, **Parry** and **Block**. Each row shows the sheet score, adjustments and uses. Enter any missing defense modifiers before rolling, or choose **No defense**. Canceling keeps the request and edits open.
 4. Both sides see **Hit** or **Defended**. The GM can override or clear a ruling. Resolve any damage prompt before closing the request. If a queue is still waiting for the ruling, choose **Next** or **Resume** before closing. A hit satisfies **After success** and a defended roll satisfies **After failure**. Requests expire when initiative changes.
 
-GCO checks the active maneuver, available sheet scores and Game Aid limits. It displays the greater of the native defense count and GCO’s recorded uses since the defender’s last turn. The table handles exceptions, multiple defenses against one attack, and multi-hit outcomes. If another player or the GM responds for the same token, coordinate who rolls.
+GCO checks the active maneuver, available sheet scores and Game Aid limits. It displays the greater of the native defense count and GCO’s recorded uses since the defender’s last turn. Coordinate who rolls. The table handles exceptions, multiple defenses against one attack and multi-hit outcomes.
 
-Requests use shared encounter flags independently of plan whispers. They store participant IDs, the attack outcome and defense adjustments, the response, and use counts. GCO does not copy private sheet scores into those flags. Closing a request removes it from the planner. The latest response stays on the defender for tracking.
+- **Retreat** previews +3 for Dodge or a fencing parry and +1 for other parries or Block, subject to enabled Game Aid options. Check **Fencing parry** against the sheet. GCO checks attack type, maneuver restrictions and prior GCO retreats against another attacker. Confirm available space and eligibility at the table and move the token separately. A completed defense records the retreat even on failure.
+- **Repeat parry** multiplies the editable penalty by the recorded parry count. Only enable it when those uses apply to this parry. Check item-specific penalties in the Game Aid dialog. GCO holds back the extra penalty when it detects an existing penalty with automatic tags enabled.
+- **Posture** and **Other defense** take signed whole numbers. Other defense always adds to the forecast. These edits apply only to this request in this browser. Native dialog choices and item-specific adjustments can change the final score.
+
+Requests use shared encounter flags independently of plan whispers. They store participant IDs, whether the attack is ranged, the attack outcome and defense adjustments, the response, retreat source and use counts. GCO does not copy private sheet scores into those flags. Closing a request removes it from the planner. The latest response stays on the defender for tracking.
 
 ### Judo and grappling
 
@@ -122,7 +126,9 @@ Progress belongs to the combatant and bow entry in the current browser draft. It
 
 The forecast starts with sheet skill and lists the adjustments before the final skill cap. **GCO sends** shows the part of the calculation passed with the attack. GCO recalculates this after confirming the maneuver and moving. The amount can change as the Game Aid activates the maneuver.
 
-- **Advanced → Attack options → Other skill modifier** accepts a signed whole number. Use it for visibility, target speed or other circumstances missing from the breakdown. A pin keeps its own value. Enter each adjustment once. Remove any manual bucket duplicates of planned options before rolling.
+- Open **Attack options** for light and visibility, cover, concealment, attacker and target posture, size and melee close combat. Enter signed whole numbers for adjustments missing from the forecast. Pins and queued attacks retain their own values.
+- For ranged attacks enter **Target speed** in yards per second. GCO adds speed to the measured distance for the configured range table and applies only the change in penalty. Speed does not change physical distance or maximum range. Leave the field blank if speed is already accounted for.
+- The breakdown separates plan, sheet, target and bucket entries. When GCO recognizes a matching native category, it skips that planned adjustment and displays a warning. Matching relies on labels and available tags. Check custom or translated labels and private target effects in the Game Aid dialog. **Other skill modifier** always adds to the total, so enter only the remaining difference.
 - The forecast includes the current Modifier Bucket. When automatic tagged modifiers are enabled, GCO skips old tagged bucket entries and previews matching actor, item and observable target effects, including shock, posture, size, Aim and Evaluate. Unobservable target effects can still affect the Game Aid roll. With automatic tags off, use the bucket or the manual field for these effects.
 - GCO sends hit location, planned skill adjustments and any missing maneuver or range adjustment. The Game Aid supplies its own tagged modifiers and asks for shots on multi-shot attacks. Choose the forecast shot count in that prompt. Damage bonuses, defense penalties and FP are separate from this attack roll.
 - Example using skill 14, Telegraphic Attack (+4), a visibility bucket entry (−2) and a manual adjustment (−1) gives skill 15. GCO sends +3. The Game Aid already has the −2. Cancel the dialog and retry to check that the original bucket entry remains and the +3 appears once.

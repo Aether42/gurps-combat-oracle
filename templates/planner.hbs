@@ -114,13 +114,27 @@
           <div><b>{{name}}</b> · <strong role="status">{{status}}</strong></div>
           <small class="gco-muted">Attack succeeded{{#if critical}} · critical{{/if}}{{#if response}} · {{response}}{{/if}}{{#if ruling}} · GM ruling{{/if}}</small>
           {{#if canReply}}
-            <small>Sheet score and attack adjustment. The Game Aid handles other modifiers. The encounter shares your choice and result.</small>
+            <div class="gco-compare-inputs">
+              <label>Posture <input type="number" name="defense.posture" data-step="{{id}}" value="{{edits.posture}}" step="1" {{#unless ../contestEditing}}disabled{{/unless}}></label>
+              <label>Other defense <input type="number" name="defense.other" data-step="{{id}}" value="{{edits.other}}" step="1" {{#unless ../contestEditing}}disabled{{/unless}}></label>
+              {{#if retreatReason}}<small>{{retreatReason}}</small>{{else}}
+                <label><input type="checkbox" name="defense.retreat" data-step="{{id}}" {{#if edits.retreat}}checked{{/if}} {{#unless ../contestEditing}}disabled{{/unless}}> Retreat</label>
+                {{#if edits.retreat}}<label><input type="checkbox" name="defense.fencing" data-step="{{id}}" {{#if edits.fencing}}checked{{/if}} {{#unless ../contestEditing}}disabled{{/unless}}> Fencing parry</label>{{/if}}
+              {{/if}}
+              {{#if parries}}
+                <label><input type="checkbox" name="defense.repeat" data-step="{{id}}" {{#if edits.repeat}}checked{{/if}} {{#unless ../contestEditing}}disabled{{/unless}}> Repeat parry</label>
+                <label>Per prior parry <input type="number" step="1" max="0" name="defense.rate" data-step="{{id}}" value="{{edits.rate}}" {{#unless ../contestEditing}}disabled{{/unless}}></label>
+              {{/if}}
+            </div>
+            {{#if edits.retreat}}<small>Check eligibility and move the token separately.</small>{{/if}}
+            {{#if parries}}<small>Count includes all parries. Check the same defense was used and review native penalties.</small>{{/if}}
             {{#each choices}}
               <div class="gco-defense-option">
-                <button type="button" data-action="defend" data-operation="{{id}}" data-id="{{../id}}" {{#if reason}}disabled{{else unless ../../contestEditing}}disabled{{/if}}>{{label}}{{#if score}} {{score}}{{/if}}</button>
-                <small>{{#if reason}}{{reason}}{{else}}GCO {{bonus}}{{/if}} · {{total}} used</small>
+                <button type="button" data-action="defend" data-operation="{{id}}" data-id="{{../id}}" {{#if reason}}disabled{{else unless ../../contestEditing}}disabled{{/if}}>{{label}}{{#unless reason}} {{effective}}{{/unless}}</button>
+                <small>{{#if reason}}{{reason}}{{else}}<b>{{chance}}</b> · sheet {{score}}{{#if breakdown}} · {{breakdown}}{{/if}}{{/if}} · {{total}} used</small>
               </div>
             {{/each}}
+            <small>Review final modifiers in the Game Aid. The encounter shares your choice and result.</small>
             <button type="button" data-action="defend" data-operation="none" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>No defense</button>
           {{/if}}
           {{#if gm}}
@@ -574,8 +588,13 @@
     {{#if comparison}}
       <fieldset class="gco-attack-options" data-section="options">
         <legend>Attack options</legend>
-        <label>Other skill modifier <input type="number" step="1" name="situational" value="{{comparison.situational}}" {{#unless editing}}disabled{{/unless}}></label>
-        <p class="gco-muted">Enter visibility, speed or other adjustments missing from the forecast. Leave out anything already in the bucket.</p>
+        <div class="gco-compare-inputs">
+          {{#each comparison.circumstances}}
+            <label>{{label}}<input type="number" {{#if speed}}min="0" step="any"{{else}}step="1"{{/if}} name="circumstance" data-step="{{id}}" value="{{value}}" placeholder="0" {{#unless ../editing}}disabled{{/unless}}></label>
+          {{/each}}
+          <label>Other skill modifier <input type="number" step="1" name="situational" value="{{comparison.situational}}" {{#unless editing}}disabled{{/unless}}></label>
+        </div>
+        <p class="gco-muted">Use signed modifiers except for speed. Check the forecast for Game Aid entries. Other always adds to the total.</p>
         <div class="gco-option-choices">
           {{#each comparison.options}}
             <div class="gco-option-choice" data-tooltip="{{#if reason}}{{reason}}{{else}}{{note}}{{/if}}">

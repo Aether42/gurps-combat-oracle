@@ -246,6 +246,89 @@ test("an incoming request uses the native off-turn roll with the attack adjustme
   assert.equal(world.combat.turn, 0);
 });
 
+test("retreat and posture show effective scores and only spend a retreat after a completed defense", async () => {
+  const { confirm, view, edit, defend, sent, foe, pc, guard } = await setupDefense();
+  await confirm();
+  const { id } = await view(true);
+  edit(id, "defense.retreat", true);
+  edit(id, "defense.posture", "-2");
+  edit(id, "defense.other", "1");
+  const row = await view();
+  assert.deepEqual(row.choices.map(o => o.effective), [10, 12, 9]);
+  assert.equal(row.choices[0].chance, "50%");
+  assert.match(row.choices[1].breakdown, /retreat \+3/);
+  edit(id, "defense.fencing", false);
+  assert.equal((await view()).choices[1].effective, 10);
+  GURPS.performAction = data => { sent.push(data); return false; };
+  await defend("parry", id);
+  assert.equal(foe.flags.defenseReply, undefined);
+  assert.equal(sent.at(-1).mod, "-1");
+  guard.actor.system.conditions.maneuver = "move_and_attack";
+  assert.match((await view()).retreatReason, /maneuver/i);
+  assert.match((await view()).choices[1].reason, /maneuver/i);
+  guard.actor.system.conditions.maneuver = "attack";
+  GURPS.performAction = () => true;
+  await defend("parry", id);
+  assert.equal(foe.flags.defenseReply.retreatFrom, pc.id);
+  assert.equal(foe.flags.defenseReply.posture, undefined);
+});
+
+test("defense counts use the larger source, reset edits by request and defer matching adjustments to Game Aid", async () => {
+  const { confirm, view, edit, defend, sent, guard, action } = await setupDefense();
+  await confirm();
+  const first = await view(true);
+  edit(first.id, "defense.other", "2");
+  await defend("parry", first.id);
+  await view(false);
+  await action("roll", { dataset: { action: "roll" } });
+  guard.document.getFlag = (_, key) => key === "tokenActions" ? { totalParries: 2 } : undefined;
+  const next = await view(true);
+  assert.equal(next.edits.other, 0);
+  edit(first.id, "defense.other", "6");
+  edit(next.id, "defense.repeat", true);
+  edit(next.id, "defense.rate", "-2");
+  let parry = (await view()).choices[1];
+  assert.equal(parry.total, 2);
+  assert.equal(parry.effective, 6);
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "use-tagged-modifiers"
+    ? { autoAdd: true, allDefenseRolls: "defense", allParryRolls: "parry" } : read(scope, key);
+  guard.actor.system.conditions.self = { modifiers: ["-2 prone #defense", "-4 repeated parry #parry"] };
+  GURPS.ModifierBucket = { modifierStack: { modifierList: [{ desc: "test", modint: 1 }, { tagged: true, modint: -4 }] } };
+  edit(next.id, "defense.posture", "-2");
+  parry = (await view()).choices[1];
+  assert.equal(parry.effective, 5);
+  assert.match(parry.breakdown, /GCO skipped/);
+  await defend("parry", next.id);
+  assert.equal(sent.at(-1).mod, "-1");
+});
+
+test("retreat eligibility respects the source, attack kind and initiative cycle", async () => {
+  const { confirm, view, pc, foe } = await setupDefense();
+  await confirm();
+  foe.flags.defenseReply = { cycle: 0, retreatFrom: "someone-else" };
+  assert.match((await view(true)).retreatReason, /another attacker/);
+  foe.flags.defenseReply.retreatFrom = pc.id;
+  assert.equal((await view()).retreatReason, "");
+  foe.flags.defenseReply = { cycle: -1, retreatFrom: "someone-else" };
+  assert.equal((await view()).retreatReason, "");
+  pc.flags.defenseRequest.ranged = true;
+  assert.match((await view()).retreatReason, /Ranged/);
+});
+
+test("an item-specific parry penalty warns without sending a second penalty when tags are enabled", async () => {
+  const { confirm, view, guard, edit, defend, sent } = await setupDefense();
+  await confirm();
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "use-tagged-modifiers" ? { autoAdd: true, allParryRolls: "parry" } : read(scope, key);
+  guard.document.getFlag = () => ({ totalParries: 1, currentParry: { a: { currentPenalty: -4 } } });
+  const { id } = await view(true);
+  edit(id, "defense.repeat", true);
+  assert.match((await view()).choices[1].breakdown, /Check item penalty/);
+  await defend("parry", id);
+  assert.equal(sent.at(-1).mod, "-1");
+});
+
 test("a canceled defense remains open, a failed roll resolves and repeated blocks reset on initiative", async () => {
   const world = await setupDefense();
   const { confirm, view, defend, action, combat } = world;
@@ -1443,6 +1526,67 @@ test("a Move plan ignores an old attack target and does not roll", async () => {
   action("use");
   await action("confirm");
   assert.deepEqual(calls, ["move", "move"]);
+});
+
+test("circumstances stay on their own queue steps and ignore native duplicates during execution", async () => {
+  const world = await setup({ targetId: "guard" });
+  const { edit, planner } = world;
+  const { change, confirm, queue } = queueControls(world);
+  const sent = [];
+  GURPS.performAction = data => { sent.push(data); return true; };
+  edit("visibility", "circumstance", "-2");
+  edit("actorPosture", "circumstance", "-1");
+  edit("targetPosture", "circumstance", "-3");
+  edit("size", "circumstance", "1");
+  edit("closeCombat", "circumstance", "-2");
+  edit("speed", "circumstance", "7");
+  change("add");
+  edit("visibility", "circumstance", "");
+  edit("cover", "circumstance", "-3");
+  change("add");
+  assert.match((await queue()).rows[0].modifiers, /visibility -2/);
+  assert.equal((await planner._prepareContext()).selected.roll.skill, 6);
+  GURPS.ModifierBucket = { modifierStack: { modifierList: [{ desc: "darkness", modint: -2 }, { desc: "target prone", modint: -3 }] } };
+  const preview = await planner._prepareContext();
+  assert.equal(preview.selected.roll.skill, 4);
+  assert.match(preview.details.warnings.join(" "), /Target posture/);
+  await confirm();
+  assert.deepEqual(sent.map(item => item.mod), ["-2", "-5"]);
+});
+
+test("pins keep named modifiers and private target tags stay out of the forecast", async () => {
+  const { action, edit, planner, guard } = await setup({ targetId: "guard" });
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "use-tagged-modifiers" ? { autoAdd: true, allAttackRolls: "hit" } : read(scope, key);
+  guard.actor.system.conditions = { target: { modifiers: ["-2 secret crouching #hit"] } };
+  edit("targetPosture", "circumstance", "-3");
+  action("pinAttack");
+  edit("targetPosture", "circumstance", "-1");
+  action("jump", { dataset: { id: "compare" } });
+  const context = await planner._prepareContext();
+  assert.deepEqual(context.comparison.cards.map(card => card.skill), [11, 13]);
+  assert.doesNotMatch(context.details.breakdown, /secret/);
+  guard.actor.testUserPermission = () => true;
+  const visible = await planner._prepareContext();
+  assert.deepEqual(visible.comparison.cards.map(card => card.skill), [12, 12]);
+  assert.match(visible.details.warnings.join(" "), /Target posture/);
+});
+
+test("ranged speed applies only the extra range band and detects an unavailable band", async () => {
+  const { edit, planner } = await setupBow();
+  GURPS.rangeObject.ranges = [{ max: 2, penalty: -1 }, { max: 10, penalty: -4 }];
+  edit("speed", "circumstance", "5.5");
+  const preview = async () => (await planner._prepareContext()).selected;
+  assert.equal((await preview()).roll.skill, 11);
+  assert.equal((await preview()).roll.handoff.mod, "-4");
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "use-tagged-modifiers"
+    ? { autoAdd: true, allRangedRolls: "ranged" } : read(scope, key);
+  assert.equal((await preview()).roll.handoff.mod, "-3");
+  edit("speed", "circumstance", "11");
+  assert.match((await preview()).reason, /no band/);
+  edit("speed", "circumstance", "-5");
+  assert.equal((await preview()).roll.skill, 14);
 });
 
 test("automatic and manual attacks read current modifiers, respect target permissions and leave damage untouched", async () => {

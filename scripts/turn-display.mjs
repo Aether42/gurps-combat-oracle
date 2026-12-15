@@ -40,6 +40,7 @@ export function attackDetails(attack, location, roll, effects, choices) {
     return entry.label;
   });
   const cost = !effects.reason && effects.fpCost;
+  if (attack?.kind === "ranged" && choices.circumstances?.speed) options.push(`Target speed ${choices.circumstances.speed} yd/s`);
   if (cost) options.push(`${cost} FP planned`);
   const parts = [];
   if (roll) {
@@ -56,6 +57,7 @@ export function attackDetails(attack, location, roll, effects, choices) {
     ? `GCO sends ${mod > 0 ? "+" : ""}${mod} · ${roll.handoff.desc.replace(/^GCO · /, "")}`
     : "No extra modifier from GCO.");
   const warnings = [];
+  if (roll?.adjustments?.skipped?.length) warnings.push(`Already in Game Aid · skipped ${roll.adjustments.skipped.join(", ")}.`);
   if (roll?.unseenTarget) warnings.push("Private target modifiers may change the roll.");
   if (effects.heroicCharge && Number.isFinite(roll?.adjustments?.cap)) {
     warnings.push(`The Game Aid still caps skill at ${roll.cap}. Review the cap before rolling Heroic Charge.`);

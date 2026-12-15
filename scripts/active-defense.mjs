@@ -1,6 +1,7 @@
 import { MODULE_ID } from "./state.mjs";
 import { defenseModifier, sheetDefenses } from "./attack-comparison.mjs";
-import { performAttack } from "./attack-modifiers.mjs";
+import { circumstances, nativeDefense, performAttack } from "./attack-modifiers.mjs";
+import { attackChance, attackOptionEnabled } from "./gurps.mjs";
 import { ROLL_CHECK } from "./maneuver-effects.mjs";
 
 const REQUEST = "defenseRequest";
@@ -36,36 +37,77 @@ function counts(model) {
   const index = combat.turns.indexOf(combatant);
   const cycle = combat.round - (index > combat.turn ? 1 : 0);
   const last = flag(combatant, REPLY);
-  const used = { cycle, dodge: 0, parry: 0, block: 0 };
+  const used = { cycle, dodge: 0, parry: 0, block: 0, retreatFrom: "" };
   if (last?.cycle === cycle) {
+    if (typeof last.retreatFrom === "string") used.retreatFrom = last.retreatFrom;
     for (const key of Object.keys(names)) if (Number.isSafeInteger(last[key]) && last[key] > 0) used[key] = last[key];
   }
   return used;
 }
 
-function options(model, request) {
+const signed = value => value > 0 ? `+${value}` : String(value);
+const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+const posturePattern = circumstances.find(field => field.id === "actorPosture").match;
+
+function options(model, request, edits) {
   const actor = model.token.actor;
   const maneuver = actor.system.conditions?.maneuver ?? "";
   const native = model.token.document.getFlag("gurps", "tokenActions") ?? {};
   const scores = sheetDefenses(actor);
   const used = counts(model);
   const barred = native.canDefend === false || maneuver.startsWith("aoa_") || ["allout_attack", "allout_aim"].includes(maneuver);
-  return Object.entries(names).map(([id, label]) => {
+  const retreatReason = barred || maneuver.startsWith("committed_") || maneuver === "move_and_attack" ? "Maneuver prevents retreat"
+    : request.ranged ? "Ranged attack" : used.retreatFrom && used.retreatFrom !== model.combat.combatant.id ? "Already retreated from another attacker" : "";
+  const settings = game.settings.get("gurps", "use-tagged-modifiers");
+  const bucket = GURPS.ModifierBucket?.modifierStack?.modifierList;
+  const choices = Object.entries(names).map(([id, label]) => {
     const score = scores[id];
     const adjustment = defenseModifier(request, id);
-    const modifier = Number.isSafeInteger(adjustment) ? adjustment : 0;
     // The native counters may include our rolls. Never add them together.
     const total = Math.max(used[id], Number(id === "block" ? native.totalBlocks : id === "parry" ? native.totalParries : 0) || 0);
     const max = id === "block" ? Number(actor.system.conditions?.actions?.maxBlocks ?? 1) + Number(native.extraBlocks ?? 0)
       : id === "parry" ? native.maxParries ?? Infinity : Infinity;
-    const reason = barred || (maneuver === "committed_aim" && id !== "dodge") ? "Maneuver restriction"
+    const reason = barred || (maneuver === "committed_aim" && id !== "dodge")
+      || (maneuver === "move_and_attack" && id === "parry") ? "Maneuver restriction"
       : !score ? "No sheet score" : total >= max ? "Limit reached"
       : !GURPS.parselink?.(label)?.action ? "Roll unavailable" : "";
-    return { id, label, score, total, reason, modifier, bonus: modifier > 0 ? `+${modifier}` : String(modifier) };
+    const rows = nativeDefense(actor, id, settings, bucket);
+    const has = pattern => rows.some(([name]) => pattern.test(name));
+    const parts = [], skipped = [];
+    function add(name, amount, duplicate = false) {
+      if (!Number.isSafeInteger(amount) || !amount) return;
+      if (duplicate) skipped.push(name);
+      else parts.push([name, amount]);
+    }
+    add("attack options", adjustment);
+    add("posture", edits.posture, has(posturePattern));
+    add("other", edits.other);
+    const fencing = id === "parry" && edits.fencing;
+    const retreatAllowed = !retreatReason && attackOptionEnabled({ setting: id === "dodge" ? "dodgeRetreat"
+      : fencing ? "fencingRetreat" : "blockRetreat" });
+    const nativeRetreat = has(/\bretreat\b/i);
+    const retreat = retreatAllowed && (edits.retreat || nativeRetreat);
+    if (edits.retreat && retreatAllowed) add("retreat", id === "dodge" || fencing ? 3 : 1, nativeRetreat);
+    const nativeParry = id === "parry" && settings?.autoAdd
+      && Object.values(native.currentParry ?? {}).some(p => p?.currentPenalty < 0);
+    if (id === "parry" && edits.repeat && total) {
+      const repeated = rows.some(([name, value]) => value < 0 && /\bparr(y|ies)\b/i.test(name));
+      add("repeat parry", edits.rate * total, repeated || nativeParry);
+    }
+    const modifier = parts.reduce((sum, [, n]) => sum + n, 0);
+    const effective = score == null ? null : score + modifier + rows.reduce((sum, [, n]) => sum + n, 0);
+    const breakdown = [...rows, ...parts].map(([name, n]) => `${name} ${signed(n)}`);
+    if (skipped.length) breakdown.push(`Check native ${skipped.join(", ")} · GCO skipped`);
+    if (nativeParry) breakdown.push("Check item penalty in Game Aid");
+    if ((edits.retreat || nativeRetreat) && !retreatAllowed) breakdown.push("Retreat unavailable");
+    return { id, label, score, total, reason, modifier, retreat, effective, bonus: signed(modifier),
+      chance: effective == null ? "" : percent.format(attackChance(Math.max(4, effective))), breakdown: breakdown.join(" · "),
+      desc: parts.map(([name, n]) => `${name} ${signed(n)}`).join(", ") };
   });
+  return { choices, retreatReason, parries: choices.find(choice => choice.id === "parry").total };
 }
 
-export function defenseView(model) {
+export function defenseView(model, input) {
   const { combat, combatant } = model;
   const source = combat.combatant;
   const request = flag(source, REQUEST);
@@ -81,8 +123,13 @@ export function defenseView(model) {
   const result = ruling || (request.critical ? "hit" : answered ? reply.result : "pending");
   const pending = result === "pending";
   const canReply = incoming && pending && (combatant.isOwner || game.user.isGM);
-  const choices = canReply ? options(model, request) : [];
-  return { id: request.id, incoming, result, pending, canReply, choices, name: other.name, targetId: target.id,
+  const values = input?.id === request.id ? input : {};
+  const edits = { posture: Number.isSafeInteger(values.posture) ? values.posture : 0,
+    other: Number.isSafeInteger(values.other) ? values.other : 0, retreat: values.retreat === true,
+    fencing: values.fencing ?? (canReply && /f$/i.test(model.token.actor.system.equippedparry ?? "")),
+    repeat: values.repeat === true, rate: Number.isSafeInteger(values.rate) && values.rate <= 0 ? values.rate : -4 };
+  const preview = canReply ? options(model, request, edits) : { choices: [] };
+  return { id: request.id, incoming, result, pending, canReply, ...preview, edits, name: other.name, targetId: target.id,
     critical: request.critical, ruling, gm: game.user.isGM, canClose: !incoming || game.user.isGM,
     response: answered ? names[reply.choice] ?? "No defense" : "",
     status: pending ? (incoming ? "Choose your response" : "Waiting for defense")
@@ -107,15 +154,15 @@ export async function sendDefense(model, targetId, roll, critical) {
   if (!model || !targetId || defenseTarget(model)?.id !== targetId || requestReason(model)) return null;
   const { combatant, combat } = model;
   const request = { id: foundry.utils.randomID(), targetId, round: combat.round, turn: combat.turn,
-    defenseBonus: roll.defenseBonus, dodgeBonus: roll.dodgeBonus, critical, ruling: "" };
+    defenseBonus: roll.defenseBonus, dodgeBonus: roll.dodgeBonus, ranged: roll.ranged === true, critical, ruling: "" };
   if (!current(combat, combatant, request)) return null;
   await combatant.setFlag(MODULE_ID, REQUEST, request);
   return flag(combatant, REQUEST)?.id === request.id ? request.id : null;
 }
 
-export async function respondDefense(live, { id, operation }, event) {
+export async function respondDefense(live, { id, operation }, event, edits) {
   const model = live();
-  const row = model && defenseView(model);
+  const row = model && defenseView(model, edits);
   if (!row || id !== row.id) return false;
   const source = model.combat.combatant;
   if (operation === "close" && row.canClose) {
@@ -135,7 +182,7 @@ export async function respondDefense(live, { id, operation }, event) {
     if (!choice || privateRoll(event)) return false;
     const completion = { rolled: false };
     const action = { ...GURPS.parselink(choice.label).action, [ROLL_CHECK]: completion };
-    if (choice.modifier) Object.assign(action, { mod: String(choice.modifier), desc: "GCO · attack options" });
+    if (choice.modifier) Object.assign(action, { mod: String(choice.modifier), desc: `GCO · ${choice.desc}` });
     const previous = GURPS.lastTargetedRolls?.[model.token.id];
     const success = await performAttack(GURPS, action, model.token.actor, event);
     const last = GURPS.lastTargetedRolls?.[model.token.id];
@@ -144,6 +191,7 @@ export async function respondDefense(live, { id, operation }, event) {
     if (privateRoll(event) || (fresh && last.isBlind)) return false;
     result = success === true ? "defended" : "hit";
     usage[operation]++;
+    if (choice.retreat) usage.retreatFrom = source.id;
   }
   const latest = live();
   const pending = latest && defenseView(latest);

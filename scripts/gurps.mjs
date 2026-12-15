@@ -1,3 +1,5 @@
+import { readCircumstances } from "./attack-modifiers.mjs";
+
 const BASIC_ATTACKS = [
   { id: "attack", label: "Attack", move: "step" },
   { id: "move_and_attack", label: "Move and Attack", move: "full" }
@@ -70,6 +72,7 @@ export function readAttackChoices(value, legacyOption) {
     offHandTraining: value?.offHandTraining === true,
     committedStep: value?.committedStep === true,
     situational: Number.isSafeInteger(value?.situational) ? value.situational : 0,
+    circumstances: readCircumstances(value?.circumstances),
     shots: Number.isSafeInteger(value?.shots) && value.shots >= 2 ? value.shots : 2
   };
 }
@@ -180,6 +183,7 @@ export function attackOptionEffects(actor, attack, maneuver, choices) {
   return {
     reason, attacks, rapid, dual, rapidPenalty, fpCost, mighty, mastery, volleyBonus, shots,
     situational: choices.situational ?? 0,
+    circumstances: choices.circumstances,
     fpAvailable: number(actor?.system?.FP?.value),
     skillModifier: criticalSkillModifier + (telegraphic ? 4 : 0), criticalSkillModifier,
     defenseBonus: (telegraphic ? 2 : 0) - (has("deceptive") ? deceptive : 0) - (dual && choices.dualSameTarget ? 1 : 0),
