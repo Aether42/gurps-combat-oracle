@@ -66,11 +66,27 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
   const initial = await planner._prepareContext();
   // Skip PIXI overlays in the render hook.
   planner._onRender({ ...initial, target: null, selected: null }, {});
-  return { action, initial, planner, combat, guard, token, calls, warnings, settings, ready: () => ready,
+  return { action, initial, planner, combat, guard, token, calls, warnings, settings, hooks, ready: () => ready,
     edit: (step, name, value) => change({ target: { name, value, checked: value === true, dataset: { step } } }),
     automatic: () => automatic, toggle: checked => change({ target: { name: "autoExecute", checked } }),
     chooseManeuver: value => change({ target: { name: "maneuver", value } }) };
 }
+
+test("Foundry target events update the open planner without calling setTarget", async () => {
+  const { planner, hooks, guard, calls, action } = await setup({});
+  planner.rendered = true;
+  game.user.targets = new Set([guard]);
+  hooks.targetToken(game.user, guard, true);
+  await Promise.resolve();
+  assert.equal((await planner._prepareContext()).target.token, guard);
+  game.user.targets.clear();
+  hooks.targetToken(game.user, guard, false);
+  await Promise.resolve();
+  assert.ok(!(await planner._prepareContext()).target);
+  action("target", { dataset: { id: guard.id } });
+  assert.equal((await planner._prepareContext()).target.token, guard);
+  assert.deepEqual(calls, []);
+});
 
 test("the GM selects one world grappling ruleset for planner help", async () => {
   const { settings, planner, initial } = await setup();

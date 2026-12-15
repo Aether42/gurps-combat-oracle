@@ -15,7 +15,9 @@ For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases]
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
-**Target** opens the filters and token list. **Attack options** and **Compare attacks** open the corresponding Advanced controls from Basic. Switch back with the header toggle to keep working on the same draft. Spells, Feint and posture have their own shortcuts when relevant.
+Hover over a token and press **T** (or your Foundry targeting shortcut) to set the current draft target. Opening the planner with one eligible target fills an empty target slot. A saved target stays in place until you change it. With multiple targets selected, the planner waits until one remains. Untargeting a linked token clears that draft selection. Queued rolls keep their own targets.
+
+**Target** opens the optional filters and token list. Picking here leaves Foundry’s selection alone until the roll. **Attack options** and **Compare attacks** open the corresponding Advanced controls from Basic. Switch back with the header toggle to keep working on the same draft. Spells, Feint and posture have their own shortcuts when relevant.
 
 The top strip shows whose turn it is, whether the game is paused, and where the draft is saved. **Ready** shares your status with the table. You can still edit your draft. The controls at the bottom stay visible as you scroll.
 

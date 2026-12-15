@@ -15,6 +15,7 @@ import { Drafts, FILTERS, MODULE_ID, actingCombatant, canUsePlan } from "./state
 import { assessRoute, position, samePosition, suggestedRoute, waypointAt } from "./movement.mjs";
 import { MapRoute } from "./map-route.mjs";
 import { TargetHighlight } from "./target-highlight.mjs";
+import { NativeTarget, releasePlannerFocus } from "./native-target.mjs";
 import { GRL_ENABLED, GRL_ID, grlEnabled, lookupRuleTerms, openRulePDF, pdfReference, searchGRL } from "./rules-lookup.mjs";
 import { canAdvanceTurn, advanceTurn, canSetReadiness, isReady, renderTrackerReadiness, setReadiness } from "./readiness.mjs";
 import { defenseActions, maneuverActions, usesTargetPicker } from "./maneuver-actions.mjs";
@@ -424,6 +425,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #queuedOnMap = null;
   #map = new MapRoute();
   #targetHighlight = new TargetHighlight();
+  #nativeTarget = new NativeTarget();
+  #boardFocus;
+
+  #editableTarget() {
+    if (!this.rendered || this.#busy || this.#confirmation || this.#plotKey) return;
+    const model = this.#selection();
+    if (model.key && model.key === this.#renderedKey && !this.#runs.get(model.key)?.running) return model;
+  }
+
+  targetChanged(user, token, targeted) {
+    this.#nativeTarget.changed(user, game.user, token, targeted,
+      () => this.#editableTarget(), id => this.#chooseTarget(id));
+  }
 
   refresh(token, controlled) {
     if (controlled) this.#lastControlledId = token.id;
@@ -516,6 +530,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   clearCanvas() {
+    this.#nativeTarget.reset();
+    this.#boardFocus?.abort();
     this.#stopPlot();
     this.#queuedOnMap = null;
     this.#map.clear();
@@ -867,7 +883,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _onRender(context, options) {
     super._onRender(context, options);
+    const opening = !this.#renderedKey;
+    if (context.key !== this.#renderedKey) this.#nativeTarget.reset();
     this.#renderedKey = context.key ?? null;
+    this.#boardFocus?.abort();
+    this.#boardFocus = new AbortController();
+    globalThis.canvas?.app?.view?.addEventListener("pointerenter", () => releasePlannerFocus(this.element),
+      { signal: this.#boardFocus.signal });
+    if (opening && context.key && game.user.targets?.size === 1) requestAnimationFrame(() => {
+      const model = this.#editableTarget();
+      if (model?.key === context.key) this.#nativeTarget.sync(game.user, model, id => this.#chooseTarget(id), { initial: true });
+    });
     if (this.#plotKey !== this.#renderedKey) this.#stopPlot();
     this.#queuedOnMap = context.selected?.queued ?? null;
     this.#drawQueue();
@@ -945,6 +971,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   _onClose(options) {
     const run = this.#runs.get(this.#renderedKey);
     if (run?.running) run.pause = true;
+    this.#renderedKey = null;
     this.clearCanvas();
     return super._onClose(options);
   }
@@ -1350,20 +1377,24 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static #setTarget(_event, button) {
+    this.#nativeTarget.reset();
+    this.#chooseTarget(button.dataset.id);
+  }
+
+  #chooseTarget(id) {
     const { key, targets, draft, pickSpellTarget } = this.#selection();
     if (!key || key !== this.#renderedKey || this.#busy) return;
     if (pickSpellTarget) {
-      const id = button.dataset.id;
       if (id && !targets.some(entry => entry.id === id)) return;
       if (id) this.#pickerKey = null;
       this.#update({ spellTargetId: id }, { keepConfirmation: true });
       return;
     }
-    if (button.dataset.id === "") {
+    if (id === "") {
       this.#update({ targetId: "" });
       return;
     }
-    const target = targets?.find(entry => entry.id === button.dataset.id);
+    const target = targets?.find(entry => entry.id === id);
     if (!target) return;
     const locations = getHitLocations(target.token.actor);
     const locationId = locations.some(entry => entry.id === draft.locationId)
@@ -2088,6 +2119,7 @@ Hooks.once("init", () => {
     };
   });
   Hooks.on("controlToken", (token, controlled) => planner?.refresh(token, controlled));
+  Hooks.on("targetToken", (user, token, targeted) => planner?.targetChanged(user, token, targeted));
   Hooks.on("refreshToken", (token, flags) => planner?.refreshTargetHighlight(token, flags));
   Hooks.on("renderCombatTracker", renderTrackerReadiness);
   Hooks.on("canvasTearDown", () => planner?.clearCanvas());
