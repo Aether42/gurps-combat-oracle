@@ -20,6 +20,7 @@ export function readQueue(value) {
     if (step.kind === "attack" && typeof step.locationId !== "string") return [];
     rows.push({ kind: step.kind, maneuver: step.maneuver, targetId: step.targetId,
       requestDefense: step.kind === "attack" && step.requestDefense === true,
+      ammo: typeof step.ammo === "string" ? step.ammo : "",
       label: step.label, base: step.base, condition: step.condition,
       locationId: step.kind === "attack" ? step.locationId : "Torso",
       attackChoices: readAttackChoices(step.attackChoices), grappling: readGrappling(step.grappling),
@@ -38,7 +39,7 @@ export function stepInputs(step) {
 }
 
 export function queueModel(model, step) {
-  return { ...model, draft: { ...model.draft, ...stepInputs(step) },
+  return { ...model, draft: { ...model.draft, ...stepInputs(step), queuedAmmo: step.ammo },
     target: model.targets.find(item => item.id === step.targetId) };
 }
 

@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.20
+## First turn in dev.22
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -25,7 +25,17 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 - On your turn, choose **Use plan**. Review the target, movement, action, roll forecast and whisper destination. **Keep editing** returns to the draft. **Execute plan** applies the maneuver, sends the configured summary, plays any queued path and starts the action queue or the single planned roll. Damage and **End turn** stay manual.
 - For step-by-step play, uncheck **Execute automatically** and choose **Confirm maneuver**. GCO remembers your choice on confirmation. You can also change **Execute plans automatically** in the module settings. While paused, confirmation only applies the maneuver and sends the summary. Resume and use the action buttons to continue.
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
-- Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and the adjustment GCO sends to the Game Aid. Deduct planned FP manually.
+- Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and check **Resources** before adjusting FP yourself.
+
+### Resources and expenditure
+
+The GM chooses **Resource expenditure** in the module settings. **Confirm deductions** is the default. It asks before updating FP or a linked carried item after a completed attack. **Preview only** leaves the sheet untouched. **Automatic** deducts fixed amounts without a prompt. Variable shot counts still require confirmation because the Game Aid can ask for a different quantity. If the displayed amount differs, choose **Skip** and reconcile it manually.
+
+1. Check **Resources** under the selected attack. For ammunition, choose the corresponding carried stack or leave **Track manually** selected. Each queue step remembers its own stack. The forecast includes all remaining steps, even conditional ones. A shortfall warns in Preview and stops the affected step in either deduction mode. GCO never automatically makes a balance negative.
+2. To track equipment readiness, set the entry to **Ready**. A completed roll changes it to **Needs Ready**. Restore it in Resources on the attack or Ready maneuver when the table agrees. **Untracked** disables the check. This state and bow preparation are local to the combatant’s draft and persist across turns and reloads. They do not change sheet equipment flags or tracker readiness.
+3. A completed hit or miss uses the planned quantity. Canceled rolls, skipped steps, preparation checks and damage rolls cost nothing. GCO charges per-strike FP once per completed attack and tracks per-turn options separately in the current browser. Movement alone, spells and actions taken outside GCO require manual accounting.
+4. GCO compares sheet values before and after a roll and checks again before writing. A changed balance is left alone. Review skipped deductions before resuming a queue. Use one client per acting combatant to avoid simultaneous updates.
+5. **Undo last deduction** restores only the most recent GCO sheet changes for this combatant in the current browser session. It requires unchanged balances and the same inventory entry. It does not rewind dice, preparation, readiness, or any other module’s deductions.
 
 ### Action queue
 
@@ -97,7 +107,7 @@ For skill checks, confirm that the skill uses DX before opting in. GCO uses one 
 3. Review **Use plan**. Automatic execution plays queued movement, runs pending checks in order and starts a direct attack if one was planned. The Ready maneuver runs preparation alone. To control each roll, uncheck **Execute automatically** and use the action buttons after confirmation. Game Aid checks can consume bucket entries, so reserve attack-only adjustments for the attack.
 4. A failure or cancellation stops automatic execution. Earlier successes carry forward. Use **Retry** when your table allows it or **Mark complete** for an outcome resolved separately. **Reset progress** clears results and keeps your choices. Editing a check clears its result and later results.
 
-Progress belongs to the combatant and bow entry in the current browser draft. It carries between turns in the encounter. Canceling the attack preserves the checks. A completed GCO attack resets them, including on a miss. For attacks resolved elsewhere, use **Reset progress**. GCO leaves timing, ammunition and other equipment changes to the table.
+Progress belongs to the combatant and bow entry in the current browser draft. It carries between turns in the encounter. Canceling the attack preserves the checks. A completed GCO attack resets them, including on a miss. For attacks resolved elsewhere, use **Reset progress**. Use **Resources** to link a carried ammunition stack.
 
 ### Attack modifiers
 
@@ -155,7 +165,7 @@ To check the comparison, give the Guard Dodge 8, Parry 10, Block 11, Torso DR 4,
 
 ### Combining attack options
 
-- Choose multiple **Attack options** in Advanced. GCO honors the Game Aid’s Combat Options settings for shared choices. Choose All-Out Attack variants and Move and Attack from the maneuver picker. A pin stores its own options and settings. Apply damage adjustments and spend FP through the Game Aid. [GURPS 4e Game Aid 0.18.27](https://github.com/crnormand/gurps/tree/v0.18.27)
+- Choose multiple **Attack options** in Advanced. GCO honors the Game Aid’s Combat Options settings for shared choices. Choose All-Out Attack variants and Move and Attack from the maneuver picker. A pin stores its own options and settings. Apply damage adjustments through the Game Aid and check Resources for FP. [GURPS 4e Game Aid 0.18.27](https://github.com/crnormand/gurps/tree/v0.18.27)
 - **Rapid Strike** starts at two attacks. Each extra attack adds −6 to all strikes, or −3 with **Trained by a Master** or applicable **Weapon Master**. The planner reads sheet traits and lets you confirm Weapon Master coverage. Going above two attacks uses the cinematic rule. **Dual-Weapon Attack** uses its own two-attack sequence. Enter the technique bonus for the hand you are comparing and select **Off-Hand Attack** for the other hand when applicable. The planner recognizes **Ambidexterity** and accepts manual confirmation of off-hand training. [GURPS Basic Set, pp. 93, 99, 370 and 417](https://warehouse23.com/collections/gurps/products/gurps-basic-set-characters-and-campaigns) · [GURPS Martial Arts, pp. 83 and 127](https://warehouse23.com/products/gurps-martial-arts)
 - **Deceptive Attack** trades −2 skill for −1 active defense per level and requires effective skill 10 or higher. It conflicts with **Telegraphic Attack**. The optional ranged **Prediction Shot** uses the same trade for **Dodge**. Choose Dodge explicitly in the comparison to see that penalty. **Pop-Up Attack** models the shot from cover at −2. **Rapid Fire** uses shots selected up to a numeric, single-projectile Rate of Fire. Its odds are for the attack roll and damage is per projectile. Use the Game Aid to resolve recoil, multiple hits, and pellet loads. [GURPS Basic Set, pp. 369, 373 and 390](https://warehouse23.com/collections/gurps/products/gurps-basic-set-characters-and-campaigns) · [GURPS Martial Arts, pp. 113 and 121](https://warehouse23.com/products/gurps-martial-arts)
 - **Committed Attack** offers Determined (+2 skill) and Strong (+1 damage), each with an optional second Step at −2 to hit. **Defensive Attack** reduces damage by 2 or 1 per die, whichever is greater. Apply the form’s defense restrictions in the Game Aid. [GURPS Martial Arts, pp. 99–100](https://warehouse23.com/products/gurps-martial-arts)

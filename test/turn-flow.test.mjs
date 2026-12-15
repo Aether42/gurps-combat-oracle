@@ -874,6 +874,120 @@ test("a saved option follows the player from Basic through confirmation and init
 const queued = { maneuver: "move_and_attack", targetId: "guard",
   route: { origin: { x: 0, y: 0, elevation: 0, level: null }, points: [{ x: 3, y: 0 }] } };
 
+async function spending(mode = "confirm", options = ["mighty"]) {
+  const world = await setup({ targetId: "guard", attackChoices: { options } });
+  const { actor } = world.token;
+  actor.system.FP = { value: 4 };
+  actor.update = async data => { actor.system.FP.value = data["system.FP.value"]; };
+  const read = game.settings.get;
+  game.settings.get = (scope, id) => id === "resourceMode" ? mode : read(scope, id);
+  world.prompts = [];
+  foundry.applications.api.DialogV2 = { confirm: async config => { world.prompts.push(config); return world.approve ?? true; } };
+  GURPS.performAction = data => { world.calls.push(data.type); return true; };
+  return Object.assign(world, queueControls(world), { actor,
+    resources: async () => (await world.planner._prepareContext()).resources });
+}
+
+test("resource modes are world settings, default to confirmation, and undo is single-use", async () => {
+  const { settings, confirm, prompts, actor, action, resources } = await spending();
+  const config = settings.get("resourceMode");
+  assert.equal(config.scope, "world");
+  assert.ok(config.restricted);
+  assert.equal(config.default, "confirm");
+  assert.equal((await resources()).projected[0].remaining, 3);
+  await confirm();
+  assert.equal(prompts.length, 1);
+  assert.equal(actor.system.FP.value, 3);
+  await action("damage", { dataset: { action: "damage" } });
+  assert.equal(prompts.length, 1);
+  const button = { dataset: { id: (await resources()).receipt.id } };
+  await Promise.all([action("undoResources", button), action("undoResources", button)]);
+  assert.equal(actor.system.FP.value, 4);
+  assert.equal((await resources()).receipt, undefined);
+});
+
+test("preview and dismissed confirmation never spend FP", async () => {
+  for (const mode of ["preview", "confirm"]) {
+    const world = await spending(mode);
+    world.approve = false;
+    await world.confirm();
+    assert.equal(world.actor.system.FP.value, 4);
+    assert.equal(world.prompts.length, mode === "preview" ? 0 : 1);
+  }
+});
+
+test("queued per-strike FP is charged once per completed roll, and turn costs only once", async () => {
+  for (const [options, cost] of [[["rapid", "flurry"], 2], [["giantStep"], 1]]) {
+    const world = await spending("auto", options);
+    world.change("add");
+    world.change("add");
+    assert.equal((await world.resources()).projected[0].amount, cost);
+    await world.confirm();
+    assert.equal(world.actor.system.FP.value, 4 - cost);
+    assert.equal((await world.queue()).done, 2);
+    assert.equal(world.prompts.length, 0);
+  }
+});
+
+test("an FP shortage warns in advance and stops the queue without a negative balance", async () => {
+  const world = await spending("auto");
+  world.actor.system.FP.value = 1;
+  world.change("add");
+  world.change("add");
+  assert.ok((await world.resources()).projected[0].short);
+  await world.confirm();
+  assert.equal((await world.queue()).done, 1);
+  assert.equal(world.actor.system.FP.value, 0);
+  assert.match((await world.queue()).message, /Insufficient/);
+});
+
+test("external changes before payment or undo cannot be overwritten", async () => {
+  for (const timing of ["roll", "dialog", "undo"]) {
+    const world = await spending();
+    const fp = world.actor.system.FP;
+    if (timing === "roll") GURPS.performAction = () => { fp.value = 3; return true; };
+    if (timing === "dialog") foundry.applications.api.DialogV2.confirm = () => { fp.value = 3; return true; };
+    await world.confirm();
+    const { receipt } = await world.resources();
+    if (timing === "undo") {
+      fp.value = 2;
+      await world.action("undoResources", { dataset: { id: receipt.id } });
+      assert.equal(fp.value, 2);
+    } else {
+      assert.equal(receipt, undefined);
+      assert.equal(fp.value, 3);
+    }
+  }
+});
+
+test("a linked nested stack and readiness change on a completed miss, never on cancellation", async () => {
+  const world = await setupBow([true, true]);
+  const { actor } = world.token;
+  const item = { name: "Arrows", count: "4", uuid: "stack" };
+  actor.system.equipment = { carried: { bag: { contains: { a: item } } } };
+  actor.updateEqtCount = (path, next) => {
+    assert.equal(path, "system.equipment.carried.bag.contains.a");
+    item.count = next;
+  };
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "resourceMode" ? "auto" : read(scope, key);
+  const view = async () => (await world.planner._prepareContext()).resources;
+  const first = await view();
+  world.edit("", "ammoLink", first.supplies[0].id);
+  world.edit(first.entries[0].key, "equipmentState", "ready");
+  const perform = GURPS.performAction;
+  GURPS.performAction = data => data.type === "attack" ? false : perform(data);
+  await queueControls(world).confirm();
+  assert.equal(item.count, "4");
+  assert.equal((await view()).entries[0].state, "ready");
+  GURPS.performAction = data => { data[ROLL_CHECK].rolled = true; return false; };
+  await world.action("roll", { dataset: { action: "roll" } });
+  assert.equal(item.count, 3);
+  assert.equal((await view()).entries[0].state, "spent");
+  await world.action("undoResources", { dataset: { id: (await view()).receipt.id } });
+  assert.equal(item.count, 4);
+});
+
 function queueControls({ action, planner, initial }) {
   const queue = async () => (await planner._prepareContext()).queue;
   const change = (operation, index, value) => action("queueEdit", { dataset: { operation, index }, value });

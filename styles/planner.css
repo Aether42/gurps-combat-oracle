@@ -301,6 +301,9 @@
 .gco-actions [aria-current="step"] { border-left: 3px solid var(--gco-accent); padding-left: 7px; }
 .gco-actions .gco-action-row button { flex: 1 0 auto; }
 .gco-actions select { flex: 1; min-width: 0; }
+.gco-resources .gco-queue-row, .gco-resources .gco-prep-step { min-width: 0; overflow-wrap: anywhere; }
+.gco-resources select { white-space: nowrap; text-overflow: ellipsis; }
+.gco-resources { overflow-wrap: anywhere; }
 .gco-prep-step > label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .gco-prep-step strong { margin-inline-start: auto; color: #89e7b4; }
 .gco-prep-select { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 8px; }

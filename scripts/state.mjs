@@ -13,7 +13,7 @@ export function newDraft() {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
     pinned: null, defenseType: "none", defenseScore: null, spellId: "", spellTargetId: "", spellFilter: "",
-    feintSkill: "", posture: "", readyBow: "", preparations: {},
+    feintSkill: "", posture: "", readyBow: "", preparations: {}, ammoLinks: {}, readiness: {}, effortTurns: {},
     grapplingEnabled: false, grappling: readGrappling(), contestMode: "", queue: [], requestDefense: false
   };
 }
@@ -64,6 +64,15 @@ export class Drafts {
       if (["quick", "regular"].includes(data?.contestMode)) draft.contestMode = data.contestMode;
       draft.grappling = readGrappling(data?.grappling);
       draft.queue = readQueue(data?.queue);
+      for (const [key, value] of Object.entries(data?.effortTurns ?? {})) {
+        if (/^[a-zA-Z]+$/.test(key) && typeof value === "string") draft.effortTurns[key] = value;
+      }
+      for (const [key, value] of Object.entries(data?.ammoLinks ?? {})) {
+        if (key.startsWith("[") && typeof value === "string") draft.ammoLinks[key] = value;
+      }
+      for (const [key, value] of Object.entries(data?.readiness ?? {})) {
+        if (key.startsWith("[") && ["ready", "spent"].includes(value)) draft.readiness[key] = value;
+      }
       draft.requestDefense = data?.requestDefense === true;
       if (typeof data?.readyBow === "string") draft.readyBow = data.readyBow;
       if (data?.preparations && typeof data.preparations === "object" && !Array.isArray(data.preparations)) {

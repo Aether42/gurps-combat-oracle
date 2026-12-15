@@ -1,4 +1,5 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
+import { RESOURCE_MODES, ammoFor, expenditure, inventory, resourceKey, settle, totals, undoExpenditure } from "./resources.mjs";
 import { defenseResult, defenseTarget, defenseView, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
 import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
 import { preparation, updatePreparation } from "./preparation.mjs";
@@ -27,6 +28,16 @@ const PLAN_WHISPER = "planWhisper";
 const PLAN_RECIPIENT = "planWhisperRecipient";
 const AUTO_EXECUTE = "autoExecute";
 const GRAPPLING_RULESET = "grapplingRuleset";
+const RESOURCE_MODE = "resourceMode";
+function resourceMode() {
+  const mode = game.settings.get(MODULE_ID, RESOURCE_MODE);
+  return Object.hasOwn(RESOURCE_MODES, mode) ? mode : "confirm";
+}
+
+function resourceReason(plan) {
+  if (plan?.ready === "spent") return "Mark the entry ready in Resources before rolling.";
+  return resourceMode() === "preview" ? "" : plan?.warning || "";
+}
 function currentGrapple(model) {
   if (!isGrappling(model.draft)) return null;
   return grapplePlan(model.token.actor, model.draft, game.settings.get(MODULE_ID, GRAPPLING_RULESET),
@@ -110,7 +121,8 @@ function queueCandidate(model, feint = false) {
   if (!attack || !getHitLocations(target.token.actor).some(item => item.id === draft.locationId)
     || weaponManeuverReason(draft.maneuver, attack) || attackOptionsReason(attack, draft.maneuver, draft.attackChoices)) return null;
   return { ...common, kind: "attack", base: attack.id, label: attack.label,
-    locationId: draft.locationId, attackChoices: draft.attackChoices, contestMode: "", requestDefense: draft.requestDefense };
+    locationId: draft.locationId, attackChoices: draft.attackChoices, contestMode: "", requestDefense: draft.requestDefense,
+    ammo: ammoFor(draft, attack) };
 }
 
 function queueStepReason(model, step) {
@@ -139,10 +151,16 @@ function queueView(model, run, contests, effects, route) {
     let reason = !result && queueStepReason(live, step);
     const options = step.attackChoices;
     const modifiers = [];
+    let resources;
     if (!result && !reason && step.kind === "attack") {
       const attack = draftAttack(live);
       const location = getHitLocations(live.target.token.actor).find(item => item.id === step.locationId);
       const adjustments = attackOptionEffects(live.token.actor, attack, step.maneuver, options);
+      if (!run?.defense || index !== done) {
+        resources = expenditure(live, attack, adjustments);
+        modifiers.push(...resources.costs.map(cost => `${cost.amount} ${cost.name}`));
+        reason = resources.warning || resourceReason(resources);
+      }
       const endpoint = !route?.reason && route?.endpoint;
       const measured = endpoint ? distance(live.grid, endpoint, center(live.target.token)) : live.target.distance;
       const preview = forecast(live, attack, location, step.maneuver, measured, adjustments);
@@ -157,7 +175,7 @@ function queueView(model, run, contests, effects, route) {
       if (score) modifiers.push(`Roll vs ${score}`);
       if (grapple?.modifier) modifiers.push(`modifier ${grapple.modifier}`);
     }
-    return { index, number: index + 1, description, reason, result, modifiers: modifiers.filter(Boolean).join(" · "),
+    return { index, number: index + 1, description, reason, result, resources, modifiers: modifiers.filter(Boolean).join(" · "),
       damage: step.kind === "attack" && result === "success",
       current: run && index === done, condition: CONDITIONS.find(item => item.id === step.condition).label,
       conditions: choices(index ? CONDITIONS : CONDITIONS.filter(item => ["always", "pause"].includes(item.id)), step.condition) };
@@ -364,6 +382,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       defend: TurnPlanner.#defend,
       queueEdit: TurnPlanner.#queueEdit,
       queueRun: TurnPlanner.#queueRun,
+      undoResources: TurnPlanner.#undoResources,
       hold: TurnPlanner.#hold,
       planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
@@ -414,6 +433,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #automatic = true;
   #applied = new Map();
   #runs = new Map();
+  #receipts = new Map();
   #finishedTurn = new Map();
   #movement = new Map();
   #busy = null;
@@ -598,8 +618,26 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const canExecute = !block;
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance, effects);
     const prep = bowPlan(model, attack);
+    const costs = attackPlan && attack ? expenditure(model, attack, effects) : null;
+    const planned = queue.rows.length && (!queue.active || queue.pending)
+      ? queue.rows.map(row => row.resources).filter(Boolean) : costs ? [costs] : [];
+    const projected = totals(planned);
+    const receipt = this.#receipts.get(key);
+    const mode = resourceMode();
+    const resourceEntry = queue.pending ? queue.next.resources : costs;
+    const resources = (resourceEntry || receipt || projected.length || maneuver.id === "ready") && {
+      mode: RESOURCE_MODES[mode], projected, receipt, preview: mode === "preview",
+      warning: resourceEntry?.warning, variable: resourceEntry?.variable,
+      queued: Boolean(queue.rows.length && (!queue.active || queue.pending)),
+      ranged: !queue.pending && attackPlan && attack?.kind === "ranged",
+      supplies: !queue.pending && attackPlan && attack?.kind === "ranged" && choices(inventory(token.actor), costs.link),
+      missing: costs?.link && !costs.costs.some(cost => cost.id === costs.link),
+      entries: attackEntries.filter(entry => maneuver.id === "ready" || resourceKey(entry) === resourceEntry?.key)
+        .map(entry => ({ key: resourceKey(entry), label: entry.label, state: draft.readiness[resourceKey(entry)] }))
+    };
     if (prep?.next) prep.reason = block || this.#prepReason(model, prep.next);
-    const rollReason = prep?.next ? `Complete ${prep.next.label} first.` : requestReason(model) || this.#rollReason(model, attack, actual);
+    const rollReason = resourceReason(costs) || (prep?.next ? `Complete ${prep.next.label} first.`
+      : requestReason(model) || this.#rollReason(model, attack, actual));
     const spells = maneuver.id === CONCENTRATE ? getSpells(token.actor) : [];
     const spell = spells.find(entry => entry.id === draft.spellId);
     const filter = pickSpellTarget ? draft.spellFilter || (spell?.healing ? "friendly" : "all") : draft.filter;
@@ -763,6 +801,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (draft.route) summary.unshift(selected.queued?.reason || `Queued move · ${selected.queuedCost ?? "Plotted path"}`);
     }
     const { autoAttack, offerAuto } = executionOptions(draft, prep);
+    if (summary && projected.length) {
+      summary.push(`${RESOURCE_MODES[mode]} · ${projected.map(row =>
+        `${row.amount} ${row.name} (${row.remaining} left)${row.short ? " · shortfall" : ""}`).join(", ")}`);
+    }
     const canEndTurn = this.#canEndTurn(model);
     const primary = !canMove && confirmed && buttons.find(button =>
       !button.disabled && button.id !== "damage" && draftActions.some(action => action.id === button.id));
@@ -819,7 +861,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     ].filter(item => item.reason && item.reason !== executionHint) : [];
     return {
       key, turn, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
-      navigation, prep, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
+      navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       holds: grappleState(model, game.user.isGM),
       contests, contestEditing: this.#canRollDefense(model), request,
@@ -912,6 +954,20 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name === "ammoLink" || name === "equipmentState") {
+        const model = this.#selection();
+        if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
+        if (name === "ammoLink") {
+          const attack = draftAttack(model);
+          if (attack?.kind !== "ranged" || (value && !inventory(model.token.actor).some(item => item.id === value))) return;
+          this.#update({ ammoLinks: { ...model.draft.ammoLinks, [resourceKey(attack)]: value } });
+        } else {
+          const key = event.target.dataset.step;
+          if (!["", "ready", "spent"].includes(value) || !getAttacks(model.token.actor).some(entry => resourceKey(entry) === key)) return;
+          this.#update({ readiness: { ...model.draft.readiness, [key]: value } });
+        }
+        return;
+      }
       if (name === "requestDefense") this.#update({ requestDefense: event.target.checked });
       if (name === "stepCondition") TurnPlanner.#queueEdit.call(this, event, event.target);
       if (name === "contestMode" && MODES.some(item => item.id === value)) this.#update({ contestMode: value });
@@ -1042,7 +1098,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!queue[i]) return;
       if (operation === "load") {
         this.#focusSection = queue[i].kind === "feint" ? "feint" : "attack";
-        return this.#update(stepInputs(queue[i]));
+        const patch = stepInputs(queue[i]);
+        if (queue[i].kind === "attack") {
+          const key = resourceKey({ id: queue[i].base, label: queue[i].label });
+          patch.ammoLinks = { ...model.draft.ammoLinks, [key]: queue[i].ammo };
+        }
+        return this.#update(patch);
       }
       if (operation === "remove") queue.splice(i, 1);
       else if (operation === "up" || operation === "down") {
@@ -1134,6 +1195,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const reason = queueStepReason(model, step);
         if (reason) return stop(reason);
         if (step.requestDefense && privateRoll(event)) return stop("Switch to public rolls before continuing.");
+        if (step.kind === "attack") {
+          const attack = draftAttack(model);
+          const effects = attackOptionEffects(model.token.actor, attack, step.maneuver, step.attackChoices);
+          const problem = resourceReason(expenditure(model, attack, effects));
+          if (problem) return stop(problem);
+        }
         if (model.draft.route) {
           if (mode !== "auto") return stop("Play or clear the queued move first.");
           if (!await this.#move(step.kind === "attack", step)) return stop("Movement interrupted. Review your position.");
@@ -1510,6 +1577,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const attack = draftAttack(live);
         if (!attack || attack.id !== plannedAttack?.id || attack.label !== plannedAttack.label)
           return "Review the sheet attack before continuing.";
+        const effects = attackOptionEffects(live.token.actor, attack, live.draft.maneuver, live.draft.attackChoices);
+        const problem = resourceReason(expenditure(live, attack, effects));
+        if (problem) return problem;
       }
       if (autoGrapple) {
         const plan = currentGrapple(live);
@@ -1967,6 +2037,72 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.refresh();
   }
 
+  async #recordCosts(model, plan, mode) {
+    const { key, token, draft } = model;
+    try {
+      if (plan.ready === "ready") {
+        this.#drafts.update(key, { readiness: { ...draft.readiness, [plan.key]: "spent" } });
+      }
+      if (!plan.costs.length || mode === "preview") return;
+      const once = plan.costs.find(cost => cost.once)?.once;
+      if (once) this.#drafts.update(key, { effortTurns: { ...draft.effortTurns, [once]: model.turn } });
+      const allowed = () => token.actor.isOwner && token.isOwner && this.#selection().key === key
+        && resourceMode() === mode;
+      if (!allowed()) throw new Error("Selection, permissions or expenditure setting changed");
+      const receipt = await settle(token.actor, plan, mode, async costs => {
+        const escape = foundry.utils.escapeHTML;
+        const lines = costs.map(cost => `<li>${escape(cost.name)} · ${cost.before} − ${cost.amount} = ${cost.before - cost.amount}</li>`);
+        const approved = await foundry.applications.api.DialogV2.confirm({
+          window: { title: "Confirm deductions" }, rejectClose: false,
+          content: `<p>${escape(token.actor.name)} · ${escape(plan.label)}</p><ul>${lines.join("")}</ul>`
+            + (plan.variable ? "<p>Check the quantity against the Game Aid prompt. Skip and adjust manually if different.</p>" : ""),
+          yes: { label: "Deduct" }, no: { label: "Skip" }
+        });
+        return approved === true && allowed();
+      });
+      if (receipt.changes.length) {
+        receipt.id = foundry.utils.randomID();
+        receipt.turn = model.turn;
+        receipt.actorId = token.actor.uuid;
+        this.#receipts.set(key, receipt);
+      }
+      if (receipt.notes.length) {
+        ui.notifications.warn(receipt.notes.join(" "));
+        const run = this.#runs.get(key);
+        if (run?.running) run.pause = true;
+      }
+    } catch (error) {
+      // The native roll has completed. A bookkeeping failure must not retry it.
+      console.error("GURPS Combat Oracle | Resource check failed", error);
+      ui.notifications.warn("Roll completed. Verify deductions on the sheet before continuing.");
+      const run = this.#runs.get(key);
+      if (run?.running) run.pause = true;
+    }
+  }
+
+  static async #undoResources(_event, button) {
+    const { key, token } = this.#selection();
+    const receipt = this.#receipts.get(key);
+    if (!key || key !== this.#renderedKey || this.#busy || !receipt || receipt.id !== button.dataset.id
+      || receipt.actorId !== token.actor.uuid || resourceMode() === "preview") return;
+    this.#busy = "Restoring resources…";
+    try {
+      const once = receipt.changes.find(cost => cost.once)?.once;
+      if (await undoExpenditure(token.actor, receipt)) {
+        this.#receipts.delete(key);
+        const { effortTurns } = this.#drafts.get(key);
+        if (once && effortTurns[once] === receipt.turn) this.#drafts.update(key, { effortTurns: { ...effortTurns, [once]: "" } });
+      }
+      else ui.notifications.warn("Resources changed. Review the current sheet before correcting it manually.");
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Resource undo failed", error);
+      ui.notifications.warn("Could not complete the undo. Check the sheet.");
+    } finally {
+      this.#busy = null;
+      void this.render();
+    }
+  }
+
   static async #rollWeapon(event, button) {
     return this.#openWeapon(event, button.dataset.action === "damage");
   }
@@ -1978,7 +2114,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const effects = attackOptionEffects(token.actor, attack, draft.maneuver, draft.attackChoices);
     if (damage) return { attack, reason: this.#damageReason(model, attack) };
     const actual = forecast(model, attack, location, draft.maneuver, measured, effects);
-    return { attack, roll: actual.roll, handoff: actual.roll?.handoff, reason: requestReason(model) || this.#rollReason(model, attack, actual) };
+    const resources = attack && expenditure(model, attack, effects);
+    return { attack, resources, roll: actual.roll, handoff: actual.roll?.handoff,
+      reason: resourceReason(resources) || requestReason(model) || this.#rollReason(model, attack, actual) };
   }
 
   async #openWeapon(event, damage, model = this.#selection()) {
@@ -1987,7 +2125,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { token, target } = model;
     const prep = !damage && bowPlan(model);
     if (prep?.next) return ui.notifications?.warn(`Complete ${prep.next.label} first.`);
-    const { attack, roll, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
+    const { attack, resources, roll, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
     if (reason) {
       ui.notifications?.warn(reason);
       return;
@@ -2009,11 +2147,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       };
       if (!damage) {
         action.itemPath = `@system.${attack.id}`;
+        const mode = resourceMode();
         const previous = GURPS.lastTargetedRolls?.[token.id];
         const completion = { rolled: false };
         const success = await performAttack(GURPS, { ...action, ...handoff, [ROLL_CHECK]: completion }, token.actor, event);
         const result = GURPS.lastTargetedRolls?.[token.id];
         const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
+        if (success === true || rolled || completion.rolled) await this.#recordCosts(model, resources, mode);
         if (prep?.enabled && (success === true || rolled || completion.rolled)) {
           this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
         }
@@ -2081,6 +2221,11 @@ Hooks.once("init", () => {
     hint: "After confirmation, play queued movement and start planned checks or a direct attack. Damage and End turn stay manual."
   });
   if (game.system.id !== "gurps") return;
+  game.settings.register(MODULE_ID, RESOURCE_MODE, {
+    name: "Resource expenditure", scope: "world", config: true, restricted: true, type: String,
+    default: "confirm", choices: RESOURCE_MODES, onChange: () => planner?.refresh(),
+    hint: "Handle FP and linked inventory after completed rolls. Variable shot counts always require confirmation before deduction."
+  });
   game.settings.register(MODULE_ID, GRL_ENABLED, { scope: "user", config: false, type: Boolean, default: true });
   game.settings.register(MODULE_ID, GRAPPLING_RULESET, {
     name: "Grappling ruleset", scope: "world", config: true, type: String, restricted: true,

@@ -206,7 +206,7 @@ export function maneuverLabel(id) {
   return BASIC_ATTACKS.find(maneuver => maneuver.id === id)?.label ?? id.replaceAll("_", " ");
 }
 
-function* sheetEntries(entries, parent) {
+export function* sheetEntries(entries, parent) {
   for (const [key, entry] of Object.entries(entries ?? {})) {
     if (!entry || typeof entry !== "object") continue;
     const path = `${parent}.${key}`;

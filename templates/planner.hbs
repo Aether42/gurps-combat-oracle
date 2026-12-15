@@ -425,6 +425,49 @@
     {{/if}}
     {{/if}}
 
+    {{#with resources}}
+      <section class="gco-prep gco-resources" data-section="resources" aria-label="Resources">
+        <div class="gco-queue-row"><h3>Resources</h3><small class="gco-muted">{{mode}}</small></div>
+        {{#if ranged}}
+          <div class="gco-fields">
+            <label>Ammunition<select name="ammoLink" {{#unless ../editing}}disabled{{/unless}}>
+              {{#if missing}}<option selected disabled>Stack unavailable</option>{{/if}}
+              <option value="">Track manually</option>
+              {{#each supplies}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}} ({{count}})</option>{{/each}}
+            </select></label>
+          </div>
+        {{/if}}
+        {{#if projected.length}}
+          <small class="gco-muted">{{#if queued}}Remaining queue if all planned steps run{{else}}Next roll forecast{{/if}}</small>
+          {{#each projected}}
+            <div class="gco-queue-row {{#if short}}gco-missing{{/if}}">
+              <strong>{{name}}</strong><span>{{before}} − {{amount}} → {{remaining}} left{{#if short}} · shortfall{{/if}}</span>
+            </div>
+          {{/each}}
+        {{/if}}
+        {{#if warning}}<small class="gco-missing">{{warning}}</small>{{/if}}
+        {{#unless preview}}{{#if variable}}<small>Confirm the actual quantity after rolling.</small>{{/if}}{{/unless}}
+        {{#each entries}}
+          <small class="gco-muted">{{label}}</small>
+          <div class="gco-fields">
+            <label>Readiness<select name="equipmentState" data-step="{{key}}" aria-label="Readiness for {{label}}" {{#unless ../../editing}}disabled{{/unless}}>
+              <option value="">Untracked</option>
+              <option value="ready" {{#if (eq state "ready")}}selected{{/if}}>Ready</option>
+              <option value="spent" {{#if (eq state "spent")}}selected{{/if}}>Needs Ready</option>
+            </select></label>
+          </div>
+          {{#if state}}<small>Tracked locally. After use, mark Ready again when the table confirms it.</small>{{/if}}
+        {{/each}}
+        {{#if receipt}}
+          <div class="gco-prep-step">
+            <small>Last deduction · {{receipt.label}}</small>
+            {{#each receipt.changes}}<span>{{name}} · {{before}} → {{after}}</span>{{/each}}
+            {{#unless preview}}<button type="button" data-action="undoResources" data-id="{{receipt.id}}" {{#unless ../editing}}disabled{{/unless}}>Undo last deduction</button>{{/unless}}
+          </div>
+        {{/if}}
+      </section>
+    {{/with}}
+
     {{#if prep}}
       <section class="gco-prep" data-section="prep" aria-label="Bow preparation">
         <div class="gco-queue-row">
@@ -630,7 +673,7 @@
                 </article>
               {{/each}}
             </div>
-            <p class="gco-muted">Averages assume a normal hit. Apply damage adjustments and FP costs separately.</p>
+            <p class="gco-muted">Averages assume a normal hit. Apply damage adjustments separately. Review FP under Resources.</p>
           {{/if}}
         </div>
       </section>

@@ -40,7 +40,7 @@ export function attackDetails(attack, location, roll, effects, choices) {
     return entry.label;
   });
   const cost = !effects.reason && effects.fpCost;
-  if (cost) options.push(`${cost} FP planned · deduct manually`);
+  if (cost) options.push(`${cost} FP planned`);
   const parts = [];
   if (roll) {
     parts.push(`Sheet ${attack.level}`);
