@@ -134,8 +134,12 @@
           {{/if}}
         {{/if}}
         {{#if canClose}}
+          {{#if ../damageReview.shared}}
+          <small>Roll or skip damage below before closing this request.</small>
+          {{else}}
           {{#if ../queue.defense}}<small>Use Next or Resume to keep this result in the queue.</small>{{/if}}
           <button type="button" class="gco-link" data-action="defend" data-operation="close" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Close request</button>
+          {{/if}}
         {{/if}}
       </section>
     {{/with}}
@@ -553,12 +557,12 @@
           {{#if queue.other}}<button type="button" data-action="queueEdit" data-operation="clear">Clear saved queue</button>
           {{else if queue.rows.length}}<button type="button" class="gco-link" data-action="queueEdit" data-operation="clear">Clear queue</button>{{/if}}
         {{/if}}
-        {{#if queue.pending}}
+        {{#unless damageReview}}{{#if queue.pending}}
           <div class="gco-action-row">
             <button type="button" data-action="queueRun" data-operation="skip" data-turn="{{turn}}" data-index="{{queue.done}}" {{#if queue.running}}disabled{{/if}}>Skip step</button>
             <button type="button" data-action="queueRun" data-operation="cancel" data-turn="{{turn}}" data-index="{{queue.done}}" {{#if queue.running}}disabled{{/if}}>Cancel remaining</button>
           </div>
-        {{/if}}
+        {{/if}}{{/unless}}
       </section>
     {{/if}}
 
@@ -673,7 +677,7 @@
                 </article>
               {{/each}}
             </div>
-            <p class="gco-muted">Averages assume a normal hit. Apply damage adjustments separately. Review FP under Resources.</p>
+            <p class="gco-muted">Averages assume a normal hit. {{#if guided}}Review damage adjustments after a hit.{{else}}Apply damage adjustments separately.{{/if}} Review FP under Resources.</p>
           {{/if}}
         </div>
       </section>
@@ -693,14 +697,14 @@
         {{#if paused}}
           <p>Paused. Confirm now, then use the action buttons after play resumes.</p>
         {{else if automatic}}
-          {{#if queue.rows.length}}<p>Run listed steps after movement. Shared rolls need a separate click. Damage stays manual.</p>
+          {{#if queue.rows.length}}<p>Run listed steps after movement. Shared rolls need a separate click. {{#if guided}}Pause to review damage on hits.{{else}}Damage stays manual.{{/if}}</p>
           {{else}}
           {{#if prep.next}}<p>Run pending checks after movement. A failed or canceled check stops the plan.</p>{{/if}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
           {{else if selected.route}}<p>No move queued. Choose Keep editing, then Use suggested path or Plot path to move first.</p>{{/if}}
           {{#if request}}<p>Choose Roll &amp; request after movement.</p>
           {{else if grapple}}<p>Roll your side only. Confirm eligibility and distance before executing.</p>
-          {{else if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
+          {{else if autoAttack}}<p>Start one Game Aid attack if in range. {{#if guided}}Review damage after a hit.{{else}}Damage and End turn stay manual.{{/if}}</p>
           {{else}}<p>Other actions stay manual.</p>{{/if}}
           {{/if}}
         {{else}}
@@ -722,7 +726,15 @@
         {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" data-tooltip="Review your plan on your turn before applying it." {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
         {{#unless confirmed}}{{#if canEndTurn}}<button type="button" data-action="endTurn" data-turn="{{turn}}" data-tooltip="Skip confirmation and advance initiative">End turn</button>{{/if}}{{/unless}}
       </footer>
-    {{#if queue.pending}}
+    {{#if damageReview}}
+      <div class="gco-forecast gco-damage" role="status">
+        <strong>{{#if damageReview.number}}Step {{damageReview.number}} · {{/if}}{{#if damageReview.shared}}Hit{{else}}Attack succeeded{{/if}} · {{damageReview.target}} · {{damageReview.location}}</strong>
+        <p>{{damageReview.label}} · {{damageReview.formula}}{{#if damageReview.bonus}} · {{damageReview.bonus}} damage{{/if}}</p>
+        {{#if damageReview.half}}<p class="gco-missing">Apply half damage in the Game Aid.</p>{{/if}}
+        {{#if damageReview.manual}}<p class="gco-missing">Check location and apply adjustments manually.</p>{{/if}}
+        {{#if damageReview.reason}}<p class="gco-missing">{{damageReview.reason}}</p>{{/if}}
+      </div>
+    {{else if queue.pending}}
       <div class="gco-forecast"><button type="button" class="gco-link" data-action="jump" data-id="queue">Step {{queue.next.number}} of {{queue.rows.length}} · {{queue.next.description}}</button>
         {{#if queue.waiting}}<small>{{#if queue.defense}}Defense · {{#if (eq queue.waiting "success")}}hit{{else}}{{queue.waiting}}{{/if}}{{else}}Contest · {{queue.waiting}}{{/if}}</small>
         {{else if queue.shared}}<small>Shared scores and 3d6 · {{queue.next.modifiers}}</small>{{/if}}
@@ -748,6 +760,11 @@
     {{/if}}
     <section class="gco-execute" aria-label="Execute plan">
       <div class="gco-action-row">
+        {{#if damageReview}}
+          <button class="gco-primary" type="button" data-action="resolveDamage" data-operation="roll" data-id="{{damageReview.id}}" {{#if damageReview.reason}}disabled{{else}}{{#unless canExecute}}disabled{{/unless}}{{/if}}>Roll damage</button>
+          {{#unless damageReview.shared}}<button type="button" data-action="resolveDamage" data-operation="defended" data-id="{{damageReview.id}}" {{#unless canExecute}}disabled{{/unless}}>Defended</button>{{/unless}}
+          <button type="button" data-action="resolveDamage" data-operation="skip" data-id="{{damageReview.id}}" {{#unless canExecute}}disabled{{/unless}}>Skip damage</button>
+        {{else}}
         {{#if queue.pending}}
           {{#if queue.running}}
             <button type="button" data-action="queueRun" data-operation="pause" data-turn="{{turn}}" {{#if queue.paused}}disabled{{/if}}>{{#if queue.paused}}Pausing…{{else}}Pause queue{{/if}}</button>
@@ -767,6 +784,7 @@
           <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
         {{/if}}{{/each}}
         {{#if confirmed}}<button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>{{/if}}
+        {{/if}}
       </div>
       {{#if executionHint}}<p class="gco-muted" role="status">{{executionHint}}</p>{{/if}}
       {{#each blockers}}<p class="gco-muted">{{label}} · {{reason}}</p>{{/each}}

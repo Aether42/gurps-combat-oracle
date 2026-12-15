@@ -210,7 +210,7 @@ async function setupDefense() {
       GURPS.lastTargetedRolls = { hero: { fromUser: game.user.id, thing: "Broadsword", ...world.attackResult } };
       return world.hit ?? true;
     }
-    if (data.type === "attackdamage") return true;
+    if (["attackdamage", "damage", "deriveddamage"].includes(data.type)) return true;
     if (world.canceled) return false;
     data[ROLL_CHECK].rolled = true;
     return world.defended ?? true;
@@ -887,6 +887,131 @@ async function spending(mode = "confirm", options = ["mighty"]) {
   return Object.assign(world, queueControls(world), { actor,
     resources: async () => (await world.planner._prepareContext()).resources });
 }
+
+function guide(world) {
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "guidedDamage" ? true : read(scope, key);
+  GURPS.parselink = () => ({ action: { type: "damage", formula: "1d+2", damagetype: "cut", costs: "*Costs 1 FP" } });
+  const review = async () => (await world.planner._prepareContext()).damageReview;
+  const resolve = (id, operation = "roll") => world.action("resolveDamage", { dataset: { id, operation } });
+  return { review, resolve };
+}
+
+test("guided damage remembers location and modifier, retries cancellation and only spends once", async () => {
+  const world = await spending();
+  const { review, resolve } = guide(world);
+  assert.equal(world.settings.get("guidedDamage").default, true);
+  world.guard.actor.system.hitlocations = [{ where: "Torso" }, { where: "Face", penalty: -5 }];
+  world.edit("", "location", "Face");
+  await world.confirm();
+  const hit = await review();
+  assert.equal(hit.location, "Face");
+  assert.equal(hit.bonus, "+2");
+  world.edit("", "location", "Torso");
+  const sent = [];
+  GURPS.performAction = (action, actor, event, targets) => {
+    sent.push({ action, actor, targets });
+    return sent.length > 1;
+  };
+  await resolve(hit.id);
+  assert.equal((await review()).id, hit.id);
+  await Promise.all([resolve(hit.id), resolve(hit.id)]);
+  await resolve(hit.id);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].action.hitlocation, "Face");
+  assert.equal(sent[0].action.mod, "2");
+  assert.equal(sent[0].action.costs, undefined);
+  assert.deepEqual(sent[0].targets, ["Guard"]);
+  assert.equal(world.actor.system.FP.value, 3);
+  assert.equal(world.prompts.length, 1);
+  assert.ok(!await review());
+});
+
+test("guided queues pause for table defense and resume on the right branch", async () => {
+  const world = await spending("preview", []);
+  const { review, resolve } = guide(world);
+  world.change("add");
+  world.change("add");
+  world.change("condition", 1, "failure");
+  await world.confirm();
+  assert.equal((await world.queue()).done, 1);
+  await world.run("resume", 1);
+  assert.equal((await world.queue()).done, 1);
+  await resolve((await review()).id, "defended");
+  await world.run("resume", 1);
+  assert.equal((await review()).number, 2);
+  await resolve((await review()).id, "skip");
+  assert.deepEqual((await world.queue()).rows.map(row => row.result), ["defended", "success"]);
+  assert.ok(!await review());
+  assert.equal(world.calls.filter(call => call === "attack").length, 2);
+});
+
+test("shared damage respects GM overrides and advances exactly one queued attack", async () => {
+  const world = await setupDefense();
+  const { review, resolve } = guide(world);
+  world.change("add");
+  world.change("add");
+  await world.confirm();
+  assert.ok(!await review());
+  const { id } = await world.view(true);
+  await world.defend("dodge", id);
+  await world.view(false);
+  assert.ok(!await review());
+  game.user.isGM = true;
+  await world.defend("hit", id);
+  const hit = await review();
+  assert.ok(hit.shared);
+  await world.defend("close", id);
+  assert.equal((await review()).id, hit.id);
+  await world.defend("defended", id);
+  await resolve(hit.id);
+  assert.equal(world.sent.length, 2);
+  await world.defend("hit", id);
+  await resolve(hit.id);
+  assert.equal(world.sent.at(-1).type, "damage");
+  assert.equal((await world.queue()).done, 1);
+  assert.ok(!await review());
+  await world.run("resume", 1);
+  assert.equal(world.sent.length, 4);
+});
+
+test("a stale damage card cannot roll against a hidden target, changed sheet or later turn", async () => {
+  const world = await spending();
+  const { review, resolve } = guide(world);
+  await world.confirm();
+  const { id } = await review();
+  world.guard.visible = false;
+  assert.match((await review()).reason, /unavailable/i);
+  await resolve(id);
+  world.guard.visible = true;
+  world.actor.system.melee.a.damage = "3d cut";
+  assert.match((await review()).reason, /changed/i);
+  await resolve(id);
+  world.actor.system.melee.a.damage = "1d+2 cut";
+  world.combat.round++;
+  await resolve(id);
+  assert.ok(!await review());
+  assert.ok(!world.calls.includes("damage"));
+});
+
+test("a blind roll does not expose the result through the damage prompt", async () => {
+  const world = await spending();
+  const { review } = guide(world);
+  const get = game.settings.get;
+  game.settings.get = (scope, key) => key === "rollMode" ? "blindroll" : get(scope, key);
+  await world.confirm();
+  assert.ok(!await review());
+  assert.match(world.warnings.at(-1), /Blind roll/);
+});
+
+test("a missed attack never offers guided damage", async () => {
+  const world = await setupDefense();
+  const { review } = guide(world);
+  world.hit = false;
+  await world.confirm();
+  assert.ok(!await review());
+  assert.ok(!(await world.planner._prepareContext()).buttons.some(row => row.id === "damage" && row.visible));
+});
 
 test("resource modes are world settings, default to confirmation, and undo is single-use", async () => {
   const { settings, confirm, prompts, actor, action, resources } = await spending();

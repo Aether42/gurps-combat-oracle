@@ -316,6 +316,30 @@ function planOption(maneuver, model, attack, location, activeManeuver, moved, ef
   };
 }
 
+function damageAdjustments(damage, maneuver, effects) {
+  const perDie = damage.profile ? Math.max(2, damage.profile.count) : 0;
+  const mightyBonus = effects.mighty ? perDie : 0;
+  const strongBonus = maneuver === "aoa_strong" ? perDie : 0;
+  const committedBonus = effects.committedStrong && damage.profile ? 1 : 0;
+  const damagePenalty = effects.defensive || effects.lungeSwing ? perDie : 0;
+  return { mightyBonus, strongBonus, committedBonus, damagePenalty,
+    bonus: mightyBonus + strongBonus + committedBonus - damagePenalty };
+}
+
+function captureDamage(model, attack, effects) {
+  if (!attack.damage?.trim?.()) return null;
+  const { draft, target, token } = model;
+  const damage = sheetDamage(attack, token.actor);
+  const { bonus } = damageAdjustments(damage, draft.maneuver, effects);
+  const range = weaponRange(attack);
+  const half = range?.halfDamage != null && target.distance != null && model.factor != null
+    && samePlane(token, target.token) && target.distance * model.factor >= range.halfDamage;
+  return { id: foundry.utils.randomID(), turn: model.turn, source: token.actor, recipient: target.token.actor,
+    step: { kind: "attack", base: attack.id, label: attack.label, maneuver: draft.maneuver,
+      targetId: target.id, locationId: draft.locationId, attackChoices: draft.attackChoices },
+    formula: attack.damage, bonus, half, manual: !damage.profile };
+}
+
 function comparisonCard(model, { title, attack, location, maneuver, choices, effects, projection, defender, damage, defense, term }) {
   const { token, target, units, factor } = model;
   const { measured, canForecastEndpoint, route } = projection;
@@ -326,11 +350,7 @@ function comparisonCard(model, { title, attack, location, maneuver, choices, eff
   const rangeKnown = measured != null && factor !== null && target && samePlane(token, target.token);
   const halfDamage = weapon?.halfDamage != null && rangeKnown && measured * factor >= weapon.halfDamage;
   const dr = attack?.kind === "melee" || (weapon && rangeKnown) ? armor?.value ?? null : null;
-  const mightyBonus = effects.mighty && damage.profile ? Math.max(2, damage.profile.count) : 0;
-  const strongBonus = maneuver === "aoa_strong" && damage.profile ? Math.max(2, damage.profile.count) : 0;
-  const committedBonus = effects.committedStrong && damage.profile ? 1 : 0;
-  const damagePenalty = (effects.defensive || effects.lungeSwing) && damage.profile ? Math.max(2, damage.profile.count) : 0;
-  const bonus = mightyBonus + strongBonus + committedBonus - damagePenalty;
+  const { mightyBonus, strongBonus, committedBonus, damagePenalty, bonus } = damageAdjustments(damage, maneuver, effects);
   const profile = bonus ? { ...damage.profile, flat: damage.profile.flat + bonus } : damage.profile;
   const outcome = profile && !effects.reason && !projection.unavailable && !weaponManeuverReason(maneuver, attack) ? damagePreview(profile, {
     dr, halfDamage, woundingMultiplier: damage.woundingMultiplier
@@ -407,6 +427,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       restore: TurnPlanner.#restore,
       roll: TurnPlanner.#rollWeapon,
       damage: TurnPlanner.#rollWeapon,
+      resolveDamage: TurnPlanner.#resolveDamage,
       maneuverAction: TurnPlanner.#runManeuverAction,
       concentrationCheck: TurnPlanner.#concentrationCheck,
       endTurn: TurnPlanner.#endTurn
@@ -433,6 +454,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #automatic = true;
   #applied = new Map();
   #runs = new Map();
+  #hits = new Map();
   #receipts = new Map();
   #finishedTurn = new Map();
   #movement = new Map();
@@ -612,6 +634,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (maneuver.unavailable) options.push({ ...maneuver, selected: true });
     const selected = planOption(maneuver, model, attack, location, activeManeuver, moved, effects);
     const queue = queueView(model, run?.turn === turn && confirmed ? run : null, contests, effects, selected.queued);
+    const guided = confirmed ? this.#applied.get(key)?.guided : game.settings.get(MODULE_ID, "guidedDamage") === true;
+    const review = confirmed && guided && this.#damageReview(model);
+    const damageReview = review && { id: review.hit.id, label: review.hit.step.label,
+      location: review.hit.step.locationId, target: review.live.target?.name ?? "Unavailable",
+      formula: review.hit.formula, bonus: review.hit.bonus > 0 ? `+${review.hit.bonus}` : review.hit.bonus,
+      half: review.hit.half, manual: review.hit.manual, reason: review.reason, shared: Boolean(review.hit.defense),
+      number: review.hit.index == null ? null : review.hit.index + 1 };
+    if (guided) for (const row of queue.rows) row.damage = false;
     const canUse = this.#available(model);
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
     const block = this.#executionBlock(model);
@@ -672,7 +702,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const unavailable = action.formula && !permitted
         ? this.#busy || (game.paused && !game.user.isGM ? "Resume the game to defend." : "Activate the matching defense maneuver.")
         : block;
-      return { ...action, visible: !(action.formula && defenseRequest?.canReply)
+      return { ...action, visible: !(guided && action.id === "damage") && !(action.formula && defenseRequest?.canReply)
         && (confirmed || liveDefenses.some(entry => entry.id === action.id)),
         dataAction: ["roll", "damage", "grappleRoll"].includes(action.id) ? action.id : "maneuverAction",
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
@@ -831,7 +861,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       executionHint = "Use suggested path or Plot path, then Play move.";
     }
     else if (confirmed && canExecute) executionHint = buttons.find(b => !b.formula && b.reason)?.reason
-      || (attackPlan ? "Roll damage only after a hit." : !buttons.length ? "End turn advances initiative." : "");
+      || (attackPlan && !guided ? "Roll damage only after a hit." : !buttons.length ? "End turn advances initiative." : "");
 
     const endHint = !canEndTurn && (this.#busy || (!onTurn ? "Wait for your turn." : game.paused && !game.user.isGM
       ? "Resume the game." : this.#readinessPending.has(key) ? "Saving readiness…" : "Ask the GM to advance initiative."));
@@ -854,13 +884,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (defenseRequest?.pending && !defenseRequest.incoming && !this.#busy) {
       executionHint = "Waiting for defense. Ending the turn expires this request.";
     }
-    const blockers = confirmed && !queue.pending ? [
+    if (damageReview) executionHint = block || (damageReview.shared ? "Apply injury in the Game Aid." : "Resolve defense at the table before rolling damage.");
+    const blockers = confirmed && !queue.pending && !damageReview ? [
       { label: "Play move", reason: showMove && moveHint },
       ...buttons.filter(button => button.disabled),
       { label: "End turn", reason: endHint }
     ].filter(item => item.reason && item.reason !== executionHint) : [];
     return {
-      key, turn, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
+      key, turn, guided, damageReview, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       holds: grappleState(model, game.user.isGM),
@@ -1128,7 +1159,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       return void this.render();
     }
     if (run.running || this.#busy) return;
+    if (this.#damageReview(model)) return;
     if (operation === "damage") {
+      if (this.#applied.get(model.key)?.guided) return;
       if (run.results[index] !== "success" || run.steps[index]?.kind !== "attack") return;
       const live = queueModel(model, run.steps[index]);
       const reason = queueStepReason(live, run.steps[index]);
@@ -1137,6 +1170,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     if (Number(index) !== run.results.length || run.results.length >= run.steps.length) return;
     if (operation === "skip" || operation === "cancel") {
+      if (run.defense) this.#hits.delete(model.key);
       run.waiting = null;
       run.defense = null;
       run.retry = false;
@@ -1170,6 +1204,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (run.defense) {
           const result = defenseResult(live, run.defense);
           if (result === "pending" || result === "missing") return;
+          if (this.#damageReview(live)) return;
+          this.#hits.delete(live.key);
           run.results.push(result);
           run.defense = null;
           if (mode === "next") return;
@@ -1241,6 +1277,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           return stop("Roll not confirmed. Retry this step or skip it if already resolved.");
         }
         run.results.push(result);
+        if (this.#hits.get(model.key)?.turn === model.turn) return;
         if (mode === "next") return;
       }
     } catch (error) {
@@ -1255,6 +1292,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #defend(event, button) {
     const initial = this.#selection();
     if (!initial.key || initial.key !== this.#renderedKey || !this.#canRollDefense(initial)) return;
+    if (button.dataset.operation === "close" && this.#damageReview(initial)?.hit.defense === button.dataset.id) return;
     const live = () => {
       const model = this.#selection();
       return model.turn === initial.turn && model.token === initial.token && (!game.paused || game.user.isGM)
@@ -1538,7 +1576,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (model.token.actor.system.conditions.maneuver !== model.draft.maneuver) {
         throw new Error("Game Aid did not report the selected maneuver as active.");
       }
-      this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver });
+      this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver,
+        guided: game.settings.get(MODULE_ID, "guidedDamage") === true });
+      this.#hits.delete(model.key);
       await whisperPlan(model);
       const steps = plannedSteps(model.draft);
       if (steps.length) {
@@ -2104,7 +2144,67 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static async #rollWeapon(event, button) {
-    return this.#openWeapon(event, button.dataset.action === "damage");
+    const model = this.#selection();
+    const damage = button.dataset.action === "damage";
+    if (this.#applied.get(model.key)?.guided && (damage || this.#damageReview(model))) return;
+    return this.#openWeapon(event, damage, model);
+  }
+
+  #damageReview(model) {
+    const hit = this.#hits.get(model.key);
+    if (!hit || hit.turn !== model.turn || (hit.defense && defenseResult(model, hit.defense) !== "success")) return null;
+    const live = queueModel(model, hit.step);
+    const attack = draftAttack(live);
+    const reason = queueStepReason(live, hit.step)
+      || (live.token.actor !== hit.source || live.target.token.actor !== hit.recipient || attack?.damage !== hit.formula
+        ? "Sheet or target changed. Resolve manually." : this.#weaponWorkflowReason(live, attack));
+    return { hit, live, attack, reason };
+  }
+
+  static async #resolveDamage(event, button) {
+    const model = this.#selection();
+    const { id, operation } = button.dataset;
+    if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+    const review = this.#damageReview(model);
+    if (!review || review.hit.id !== id || !["roll", "skip", "defended"].includes(operation)) return;
+    const { hit, live, attack, reason } = review;
+    const run = hit.index == null ? null : this.#runs.get(model.key);
+    if (run?.running || (hit.defense && operation === "defended")) return;
+    if (operation === "roll" && reason) return ui.notifications.warn(reason);
+    this.#busy = "Resolving damage…";
+    void this.render();
+    try {
+      if (operation === "roll") {
+        viewEncounter(model.combat);
+        live.target.token.setTarget(true, { releaseOthers: true });
+        // Game Aid's attackdamage wrapper reparses the sheet and drops the planned location.
+        const parsed = GURPS.parselink?.(hit.formula)?.action;
+        if (!["damage", "deriveddamage"].includes(parsed?.type)) {
+          return ui.notifications.warn("Use the sheet for this damage formula, then skip damage here.");
+        }
+        const action = { ...parsed, hitlocation: parsed.hitlocation || hit.step.locationId,
+          att: foundry.utils.getProperty(hit.source, `system.${attack.id}`), blindroll: rollIsBlind(event) };
+        // Attack costs have already been resolved. Send only the damage adjustment.
+        delete action.costs;
+        if (hit.bonus) Object.assign(action, { mod: String(hit.bonus), desc: "GCO damage" });
+        const rolled = await GURPS.performAction(action, hit.source, event, [live.target.name]);
+        if (rolled !== true) return ui.notifications.warn("Damage not confirmed. Check chat before retrying.");
+      }
+      this.#hits.delete(model.key);
+      if (run) {
+        if (hit.defense) {
+          run.results.push("success");
+          run.defense = null;
+        } else if (operation === "defended") run.results[hit.index] = "defended";
+        run.message = "Choose Next or Resume to continue.";
+      }
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Damage failed", error);
+      ui.notifications.warn("Check chat before retrying or skipping damage.");
+    } finally {
+      this.#busy = null;
+      void this.render();
+    }
   }
 
   #weaponCheck(model, damage, measured) {
@@ -2115,7 +2215,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (damage) return { attack, reason: this.#damageReason(model, attack) };
     const actual = forecast(model, attack, location, draft.maneuver, measured, effects);
     const resources = attack && expenditure(model, attack, effects);
-    return { attack, resources, roll: actual.roll, handoff: actual.roll?.handoff,
+    return { attack, resources, effects, roll: actual.roll, handoff: actual.roll?.handoff,
       reason: resourceReason(resources) || requestReason(model) || this.#rollReason(model, attack, actual) };
   }
 
@@ -2125,7 +2225,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { token, target } = model;
     const prep = !damage && bowPlan(model);
     if (prep?.next) return ui.notifications?.warn(`Complete ${prep.next.label} first.`);
-    const { attack, resources, roll, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
+    const { attack, resources, effects, roll, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
     if (reason) {
       ui.notifications?.warn(reason);
       return;
@@ -2146,6 +2246,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         isMelee: attack.kind === "melee", isRanged: attack.kind === "ranged", blindroll: rollIsBlind(event)
       };
       if (!damage) {
+        const guided = this.#applied.get(model.key)?.guided;
+        const hit = guided && captureDamage(model, attack, effects);
+        const run = this.#runs.get(model.key);
+        if (hit && run?.running) hit.index = run.results.length;
         action.itemPath = `@system.${attack.id}`;
         const mode = resourceMode();
         const previous = GURPS.lastTargetedRolls?.[token.id];
@@ -2153,9 +2257,16 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const success = await performAttack(GURPS, { ...action, ...handoff, [ROLL_CHECK]: completion }, token.actor, event);
         const result = GURPS.lastTargetedRolls?.[token.id];
         const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
-        if (success === true || rolled || completion.rolled) await this.#recordCosts(model, resources, mode);
-        if (prep?.enabled && (success === true || rolled || completion.rolled)) {
-          this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
+        if (success === true || rolled || completion.rolled) {
+          this.#hits.delete(model.key);
+          await this.#recordCosts(model, resources, mode);
+          if (prep?.enabled) this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
+          const rollMode = game.settings.settings?.has("core.messageMode") ? "messageMode" : "rollMode";
+          if (guided && !game.user.isGM && (action.blindroll || (rolled && result.isBlind)
+            || ["blind", "blindroll"].includes(game.settings.get("core", rollMode)))) {
+            ui.notifications.warn("Blind roll completed. Ask the GM to resolve the outcome.");
+            return "unresolved";
+          }
         }
         if (defender && success === true) {
           // The attack is already spent. Never offer a retry for a failed flag write.
@@ -2165,6 +2276,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
               const selected = live.targets.find(item => item.token === target.token);
               const defense = await sendDefense({ ...live, target: selected, draft: model.draft }, defender.id, roll, result.isCritSuccess === true);
               if (defense) {
+                if (hit) this.#hits.set(model.key, { ...hit, defense });
                 this.#focusSection = "defense";
                 return { defense };
               }
@@ -2175,6 +2287,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           ui.notifications.warn("Attack rolled. No defense request was confirmed. Resolve it manually.");
           return "unresolved";
         }
+        if (hit && success === true) this.#hits.set(model.key, hit);
         return success === true ? "success" : rolled || completion.rolled ? "failure" : null;
       } else await GURPS.performAction(action, token.actor, event, [target.name]);
     } catch (error) {
@@ -2221,6 +2334,10 @@ Hooks.once("init", () => {
     hint: "After confirmation, play queued movement and start planned checks or a direct attack. Damage and End turn stay manual."
   });
   if (game.system.id !== "gurps") return;
+  game.settings.register(MODULE_ID, "guidedDamage", {
+    name: "Guide damage rolls", scope: "user", config: true, type: Boolean, default: true,
+    hint: "Pause after successful attacks to review damage. Turn off for manual damage and uninterrupted queues. Applies to newly confirmed plans."
+  });
   game.settings.register(MODULE_ID, RESOURCE_MODE, {
     name: "Resource expenditure", scope: "world", config: true, restricted: true, type: String,
     default: "confirm", choices: RESOURCE_MODES, onChange: () => planner?.refresh(),
