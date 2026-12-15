@@ -2,6 +2,7 @@ import { defaultTargetFilter, readAttackChoices } from "./gurps.mjs";
 import { DEFENSE_OPTIONS } from "./attack-comparison.mjs";
 import { readRoute } from "./movement.mjs";
 import { readGrappling } from "./grappling.mjs";
+import { readQueue } from "./action-queue.mjs";
 
 export const MODULE_ID = "gurps-combat-oracle";
 export const INTENT = "close-in-and-attack";
@@ -13,7 +14,7 @@ export function newDraft() {
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
     pinned: null, defenseType: "none", defenseScore: null, spellId: "", spellTargetId: "", spellFilter: "",
     feintSkill: "", posture: "", readyBow: "", preparations: {},
-    grapplingEnabled: false, grappling: readGrappling(), contestMode: ""
+    grapplingEnabled: false, grappling: readGrappling(), contestMode: "", queue: [], requestDefense: false
   };
 }
 
@@ -62,6 +63,8 @@ export class Drafts {
       draft.grapplingEnabled = data?.grapplingEnabled === true;
       if (["quick", "regular"].includes(data?.contestMode)) draft.contestMode = data.contestMode;
       draft.grappling = readGrappling(data?.grappling);
+      draft.queue = readQueue(data?.queue);
+      draft.requestDefense = data?.requestDefense === true;
       if (typeof data?.readyBow === "string") draft.readyBow = data.readyBow;
       if (data?.preparations && typeof data.preparations === "object" && !Array.isArray(data.preparations)) {
         draft.preparations = data.preparations;

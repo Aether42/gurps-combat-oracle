@@ -102,6 +102,7 @@ export function contestRows(model) {
     const applied = combatant.getFlag?.(MODULE_ID, `applied_${source.id}`) === request.id;
     const effect = !applied && result === "first" ? holdResult(model, other, incoming, request) : {};
     rows.push({ ...row, other, a, b, first, second, verdict, override, label: action.label, mode: mode.label,
+      result, series: request.series || request.id,
       canReply: incoming && result === "pending", repeat: !incoming && result === "repeat",
       hold: null, ...effect, gm: game.user.isGM });
   }
@@ -124,7 +125,8 @@ export async function startContest(plan, livePlan) {
   const total = await roll();
   const live = livePlan();
   if (!live || !check(plan.score, total) || Object.keys(plan).some(key => live.plan?.[key] !== plan[key])) return false;
-  return save(live.model.combatant, flag, { id: foundry.utils.randomID(), targetId: plan.targetId,
+  const id = foundry.utils.randomID();
+  return save(live.model.combatant, flag, { id, series: id, targetId: plan.targetId,
     mode: plan.mode, action: plan.action, score: plan.score, total, ruling: "", holdRevision: plan.holdRevision, ruleset: plan.ruleset });
 }
 

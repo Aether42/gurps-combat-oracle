@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.18
+## First turn in dev.20
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -20,10 +20,31 @@ Use the numbered buttons above the draft to jump between sections. A check mark 
 The top strip shows whose turn it is, whether the game is paused, and where the draft is saved. **Ready** shares your status with the table. You can still edit your draft. The controls at the bottom stay visible as you scroll.
 
 - While waiting, choose a maneuver and target. **Suggested approach** shows a possible position. Choose **Use suggested path** to copy the preview into your draft, or **Plot path** to draw your own. Both leave the token in place.
-- On your turn, choose **Use plan**. Review the target, movement, action, roll forecast and whisper destination. **Keep editing** returns to the draft. **Execute plan** applies the maneuver, sends the configured summary, plays any queued path and starts one direct attack through the Game Aid. Damage and **End turn** stay manual.
+- On your turn, choose **Use plan**. Review the target, movement, action, roll forecast and whisper destination. **Keep editing** returns to the draft. **Execute plan** applies the maneuver, sends the configured summary, plays any queued path and starts the action queue or the single planned roll. Damage and **End turn** stay manual.
 - For step-by-step play, uncheck **Execute automatically** and choose **Confirm maneuver**. GCO remembers your choice on confirmation. You can also change **Execute plans automatically** in the module settings. While paused, confirmation only applies the maneuver and sends the summary. Resume and use the action buttons to continue.
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
 - Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and the adjustment GCO sends to the Game Aid. Deduct planned FP manually.
+
+### Action queue
+
+Leave **Action queue** empty for the usual single action. To plan several rolls under one maneuver, choose a target, sheet entry, hit location and options, then **Add attack**. Change the draft and add the next roll. Only the steps listed in the queue run.
+
+- **Add × 2** creates two copies for Dual-Weapon Attack or All-Out Attack (Double). Rapid Strike uses the chosen count for the shortcut, up to 20 copies at once. Choose **Load**, edit a copy’s target, mode or modifiers, then click **Replace** on that row. Use the arrows to reorder steps. Add individual rolls for any extra attacks the GM allows. GCO does not grant attacks or verify entitlement.
+- Each step can run **Always**, **After success**, **After failure**, or **Pause before**. Conditions use the preceding step’s roll or contest outcome. A successful attack check can still be defended. A tie or skipped step satisfies neither success nor failure.
+- **Execute automatically** plays queued movement once and checks each step against the current target, sheet and position. Enabled bow preparation runs before each applicable roll. **Pause queue** stops after the current dialog. **Next** advances a single check or step. **Resume** continues until a pause, interruption or the end. After a canceled roll, choose **Retry**, **Skip step** or **Cancel remaining**. Use **Roll damage** on the matching successful row after resolving defense.
+- For **All-Out Attack (Feint)**, choose a skill and shared contest, add the Feint first, then add the follow-up attack. For **Attack**, you can mix grappling checks and direct attacks. A shared check stops for **Roll & request**. Review both rolls, apply any agreed changes, and choose **Next** or **Resume** before closing the contest. A repeat remains linked. Closing or replacing the contest early leaves the step unresolved. Skipping it does not close the shared request.
+- Draft steps are private and survive browser reloads. Changing maneuvers sets the queue aside until you switch back or clear it. Confirmation consumes the draft queue. Execution progress stays in the planner for this turn and browser session. Reloading during execution clears progress. Check the Game Aid roll history before recreating remaining steps.
+
+### Active defense requests
+
+1. Select a visible opponent in the same encounter. Enable **Request defense on success** under the attack and hit location. The choice is saved in the draft and captured separately for each queued attack. Leave it off for private rolls or table-managed defense.
+2. Roll publicly through GCO. A successful, matched Game Aid attack opens a shared request. A critical success shows **Hit** and bypasses the prompt. A miss or canceled roll sends nothing. If GCO cannot verify or save a completed attack, resolve it manually and check chat before rolling again.
+3. The defending player or GM selects the responding token and opens GCO. Under **Incoming attack**, choose **Dodge**, **Parry**, **Block** or **No defense**. The prepared score and GCO adjustment appear separately. GCO sends the attack option adjustment once. Review other modifiers, including repeated parry penalties, in the Game Aid dialog. Canceling leaves the request open.
+4. Both sides see **Hit** or **Defended**. The GM can override or clear a ruling. For a queue, choose **Next** or **Resume** before closing the request. A hit satisfies **After success** and a defended roll satisfies **After failure**. Damage and initiative remain manual. Requests expire when initiative changes.
+
+GCO checks the active maneuver, available sheet scores and Game Aid limits. It displays the greater of the native defense count and GCO’s recorded uses since the defender’s last turn. The table handles exceptions, multiple defenses against one attack, and multi-hit outcomes. If another player or the GM responds for the same token, coordinate who rolls.
+
+Requests use shared encounter flags independently of plan whispers. They store participant IDs, the attack outcome and defense adjustments, the response, and use counts. GCO does not copy private sheet scores into those flags. Closing a request removes it from the planner. The latest response stays on the defender for tracking.
 
 ### Judo and grappling
 
@@ -182,7 +203,7 @@ Try Neutral, Friendly, and All in the target picker by changing the Guard’s di
 
 ## Scope and integration
 
-- Drafts live in the current browser profile, keyed by world, user, encounter, and combatant. They survive selection and view changes and reload in the same profile. Readiness, active grapples and contest data use shared combatant flags. Confirmed plan summaries follow the whisper setting.
+- Drafts live in the current browser profile, keyed by world, user, encounter, and combatant. They survive selection and view changes and reload in the same profile. Readiness, active grapples, defense requests and contests use shared combatant flags. Confirmed plan summaries follow the whisper setting.
 - The Game Aid’s sheet data supplies melee and ranged attacks, skill, and hit locations. The forecast uses 3d6, the standard minimum attack skill of 3, and automatic failure on 17 or 18. It uses the configured range strategy for ranged attacks. Custom roll scripts, changes during a dialog and private target data can change the result.
 - Distances use Foundry’s measurement between the tokens’ center cells, or between their centers on a gridless scene. The suggested approach is a planning estimate. Oracle derives draft Move from the Game Aid’s movement mode, encumbrance, conditions, and the selected maneuver. Queued paths use Foundry’s token movement checks. Execution of a confirmed maneuver charges recorded movement for the current turn against its allowance. Foundry and the Game Aid adjudicate occupied spaces and attack conditions during play.
 - Confirming calls the Game Aid Token HUD’s `setManeuver` workflow on the owned combat token. **Play move** uses Foundry’s `TokenDocument.move`. **Roll attack** uses the Game Aid’s native weapon action. Drafting and opening the confirmation leave the current maneuver alone.

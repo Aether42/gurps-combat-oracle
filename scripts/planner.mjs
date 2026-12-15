@@ -1,9 +1,11 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
+import { defenseResult, defenseTarget, defenseView, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
 import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
 import { preparation, updatePreparation } from "./preparation.mjs";
 import { GRAPPLING_CHOICES, grapplePlan, isGrappling, readGrappling } from "./grappling.mjs";
 import { changeHold, grappleState } from "./grapple-state.mjs";
 import { MODES, contestMode, contestRows, requestPlan, startContest, contestAction, notifyContest } from "./contests.mjs";
+import { CONDITIONS, contestResult, newRun, plannedSteps, queueModel, readQueue, skipReason, stepInputs } from "./action-queue.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   maxRapidFireShots, rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
@@ -77,12 +79,96 @@ function draftMoveAllowance(model) {
 }
 
 function executionOptions(draft, prep) {
+  if (plannedSteps(draft).length) return { autoAttack: false, autoGrapple: false, offerAuto: true };
   // Shared rolls always require an explicit click after maneuver confirmation.
   if (contestMode(draft)) return { autoAttack: false, autoGrapple: false, offerAuto: Boolean(draft.route) };
   // A Feint must be resolved by the table before its follow-up attack.
   const autoGrapple = isGrappling(draft);
   const autoAttack = !autoGrapple && maneuverActions(draft.maneuver)[0]?.id === "roll";
   return { autoAttack, autoGrapple, offerAuto: autoAttack || autoGrapple || Boolean(draft.route || prep?.next) };
+}
+
+function queueCandidate(model, feint = false) {
+  const { draft, token, target } = model;
+  if (!target) return null;
+  const common = { maneuver: draft.maneuver, targetId: target.id, condition: "always", contestMode: contestMode(draft) };
+  if (feint) {
+    const skill = getFeintSkills(token.actor).find(item => item.id === draft.feintSkill);
+    if (!skill || !common.contestMode || !["feint", "aoa_feint"].includes(draft.maneuver)) return null;
+    return { ...common, kind: "feint", label: skill.label, base: skill.id };
+  }
+  const plan = currentGrapple(model);
+  if (plan) {
+    if (!plan.check) return null;
+    return { ...common, kind: "grapple", base: plan.check.id, label: plan.check.label,
+      grappling: { ...draft.grappling, base: plan.check.id, baseLabel: plan.check.label,
+        penaltyKey: plan.adjustment?.enabled ? plan.adjustment.id : "" } };
+  }
+  if (!maneuverActions(draft.maneuver).some(item => item.id === "roll")) return null;
+  const attack = draftAttack(model);
+  if (!attack || !getHitLocations(target.token.actor).some(item => item.id === draft.locationId)
+    || weaponManeuverReason(draft.maneuver, attack) || attackOptionsReason(attack, draft.maneuver, draft.attackChoices)) return null;
+  return { ...common, kind: "attack", base: attack.id, label: attack.label,
+    locationId: draft.locationId, attackChoices: draft.attackChoices, contestMode: "", requestDefense: draft.requestDefense };
+}
+
+function queueStepReason(model, step) {
+  if (step.maneuver !== model.draft.maneuver) return "Maneuver changed.";
+  if (!model.target) return "Target unavailable.";
+  const current = queueCandidate(model, step.kind === "feint");
+  if (!current || current.base !== step.base || current.label !== step.label || current.kind !== step.kind)
+    return "Review the sheet entry, location and options.";
+  if (step.kind === "grapple" && step.grappling.penaltyKey && !currentGrapple(model).adjustment?.enabled)
+    return "The selected hold penalty has changed.";
+  return "";
+}
+
+function queueView(model, run, contests, effects, route) {
+  const { draft } = model;
+  const steps = run?.steps ?? plannedSteps(draft);
+  const done = run?.results.length ?? 0;
+  const waiting = run?.defense ? defenseResult(model, run.defense) : run && contestResult(run, contests);
+  const rows = steps.map((step, index) => {
+    const live = queueModel(model, step);
+    const grapple = step.kind === "grapple" && currentGrapple(live);
+    const label = step.kind === "attack" ? step.label : `${grapple?.label ?? "Feint"} · ${step.label}`;
+    const description = [label, live.target?.name ?? "Unavailable", step.kind === "attack" && step.locationId,
+      step.contestMode && `${step.contestMode} contest`, step.requestDefense && "Request defense"].filter(Boolean).join(" · ");
+    const result = run?.results[index];
+    let reason = !result && queueStepReason(live, step);
+    const options = step.attackChoices;
+    const modifiers = [];
+    if (!result && !reason && step.kind === "attack") {
+      const attack = draftAttack(live);
+      const location = getHitLocations(live.target.token.actor).find(item => item.id === step.locationId);
+      const adjustments = attackOptionEffects(live.token.actor, attack, step.maneuver, options);
+      const endpoint = !route?.reason && route?.endpoint;
+      const measured = endpoint ? distance(live.grid, endpoint, center(live.target.token)) : live.target.distance;
+      const preview = forecast(live, attack, location, step.maneuver, measured, adjustments);
+      const details = attackDetails(attack, location, preview.roll, adjustments, options);
+      const prep = bowPlan(live, attack);
+      if (prep?.enabled) modifiers.push("Bow preparation");
+      modifiers.push(details.options, options.situational && `other ${options.situational}`);
+      if (preview.roll) modifiers.push(`${endpoint ? "Endpoint" : "Now"} · skill ${preview.roll.skill}`);
+      else reason = preview.reason;
+    } else if (!result && !reason) {
+      const score = grapple ? grapple.level : requestPlan(live, null)?.score;
+      if (score) modifiers.push(`Roll vs ${score}`);
+      if (grapple?.modifier) modifiers.push(`modifier ${grapple.modifier}`);
+    }
+    return { index, number: index + 1, description, reason, result, modifiers: modifiers.filter(Boolean).join(" · "),
+      damage: step.kind === "attack" && result === "success",
+      current: run && index === done, condition: CONDITIONS.find(item => item.id === step.condition).label,
+      conditions: choices(index ? CONDITIONS : CONDITIONS.filter(item => ["always", "pause"].includes(item.id)), step.condition) };
+  });
+  const copies = Math.max(effects.attacks || 1, draft.maneuver === "aoa_double" ? 2 : 1);
+  const canAdd = Boolean(queueCandidate(model));
+  const canFeint = Boolean(queueCandidate(model, true));
+  return { rows, done, waiting, defense: run?.defense, retry: run?.retry, active: Boolean(run), pending: run && done < steps.length,
+    running: run?.running, message: run?.message, paused: run?.pause, next: rows[done],
+    shared: Boolean(run && steps[done]?.contestMode && !waiting && !skipReason(run)), canAdd, canFeint,
+    copies: canAdd && copies > 1 && copies <= 20 ? copies : null,
+    other: draft.queue.length && !steps.length && draft.queue[0].maneuver };
 }
 
 function bowPlan(model, attack = draftAttack(model)) {
@@ -116,7 +202,13 @@ async function whisperPlan(model) {
       else if (route.distance == null) lines.push("Move along the queued path");
       else lines.push(`Move ${yards.format(route.distance * factor)}`);
     }
-    if (draft.maneuver === CONCENTRATE) {
+    if (plannedSteps(draft).length) {
+      for (const step of plannedSteps(draft)) {
+        const live = queueModel(model, step);
+        lines.push([step.kind === "grapple" ? currentGrapple(live)?.label : step.kind, step.label,
+          live.target?.name ?? "Unavailable", step.kind === "attack" && step.locationId, step.condition].filter(Boolean).join(" · "));
+      }
+    } else if (draft.maneuver === CONCENTRATE) {
       const spell = getSpells(token.actor).find(entry => entry.id === draft.spellId);
       if (spell) lines.push(`Concentrate to cast ${spell.label}`);
     } else if (isGrappling(draft)) {
@@ -268,6 +360,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       prepOverride: TurnPlanner.#overridePreparation,
       grappleRoll: TurnPlanner.#grappleRoll,
       contest: TurnPlanner.#contest,
+      defend: TurnPlanner.#defend,
+      queueEdit: TurnPlanner.#queueEdit,
+      queueRun: TurnPlanner.#queueRun,
       hold: TurnPlanner.#hold,
       planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
@@ -317,6 +412,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #confirmation = null;
   #automatic = true;
   #applied = new Map();
+  #runs = new Map();
   #finishedTurn = new Map();
   #movement = new Map();
   #busy = null;
@@ -470,12 +566,16 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const onTurn = this.#onTurn(model);
     const activeManeuver = this.#confirmedManeuver(model);
     const confirmed = Boolean(activeManeuver);
+    const contests = contestRows(model);
+    const defenseRequest = defenseView(model);
+    const run = this.#runs.get(key);
     const maneuverEditing = !this.#busy && !confirmed;
     const movement = this.#movement.get(key);
     const moved = movement?.turn === turn;
     const options = choices(maneuvers, draft.maneuver);
     if (maneuver.unavailable) options.push({ ...maneuver, selected: true });
     const selected = planOption(maneuver, model, attack, location, activeManeuver, moved, effects);
+    const queue = queueView(model, run?.turn === turn && confirmed ? run : null, contests, effects, selected.queued);
     const canUse = this.#available(model);
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
     const block = this.#executionBlock(model);
@@ -483,7 +583,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance, effects);
     const prep = bowPlan(model, attack);
     if (prep?.next) prep.reason = block || this.#prepReason(model, prep.next);
-    const rollReason = prep?.next ? `Complete ${prep.next.label} first.` : this.#rollReason(model, attack, actual);
+    const rollReason = prep?.next ? `Complete ${prep.next.label} first.` : requestReason(model) || this.#rollReason(model, attack, actual);
     const spells = maneuver.id === CONCENTRATE ? getSpells(token.actor) : [];
     const spell = spells.find(entry => entry.id === draft.spellId);
     const filter = pickSpellTarget ? draft.spellFilter || (spell?.healing ? "friendly" : "all") : draft.filter;
@@ -518,7 +618,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const unavailable = action.formula && !permitted
         ? this.#busy || (game.paused && !game.user.isGM ? "Resume the game to defend." : "Activate the matching defense maneuver.")
         : block;
-      return { ...action, visible: confirmed || liveDefenses.some(entry => entry.id === action.id),
+      return { ...action, visible: !(action.formula && defenseRequest?.canReply)
+        && (confirmed || liveDefenses.some(entry => entry.id === action.id)),
         dataAction: ["roll", "damage", "grappleRoll"].includes(action.id) ? action.id : "maneuverAction",
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
     });
@@ -622,13 +723,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const details = attackPlan && attackDetails(attack, location, preview.roll, effects, attackChoices);
     const positionLabel = confirmed ? "Now" : selected.canForecastEndpoint ? "Queued endpoint"
       : selected.route ? "Suggested approach" : "Now";
-    const summary = this.#confirmation === turn && planSummary({ selected, target: targetPicker?.target,
+    let summary = this.#confirmation === turn && planSummary({ selected, target: targetPicker?.target,
       attack, location, special, attackPlan, options: details?.options });
     if (summary && grapple) {
       summary.push(`${grapple.ruleset} · ${grapple.label}`, grapple.check
         ? `${grapple.check.label} · ${grapple.level} · ${grapple.chance} roll success` : "No roll selected");
     }
     if (summary && request) summary.push(`${MODES.find(mode => mode.id === request.mode).label} · Roll & request shares scores and rolls after confirmation.`);
+    if (summary && attackPlan && draft.requestDefense) summary.push("Request a public defense after a successful attack.");
     if (summary && prep?.enabled) {
       summary.unshift(`${prep.bow.label} · ${prep.completed}/${prep.total} checks complete`);
       for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
@@ -640,6 +742,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       : whisper === "gm" ? "GMs" : null;
     const moveHint = block || selected.queued?.reason || (!draft.route ? "Use Plot path to queue movement." : "");
     const canMove = !moveHint && maneuver.move !== "none";
+    if (summary && queue.rows.length) {
+      summary = queue.rows.map(row => [`${row.number}. ${row.description}`, row.modifiers, row.condition, row.reason].filter(Boolean).join(" · "));
+      if (draft.route) summary.unshift(selected.queued?.reason || `Queued move · ${selected.queuedCost ?? "Plotted path"}`);
+    }
     const { autoAttack, offerAuto } = executionOptions(draft, prep);
     const canEndTurn = this.#canEndTurn(model);
     const primary = !canMove && confirmed && buttons.find(button =>
@@ -675,7 +781,22 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const navigation = planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan, prep, grapple,
       feintSkills, postures, special, showMove: showMove || Boolean(draft.route), moved, invalidOptions: effects.reason });
     const suggestion = suggestedRoute(token.document, grid, selected.route);
-    const blockers = confirmed ? [
+    if (queue.pending) {
+      for (const button of buttons) if (!button.formula) button.visible = false;
+      executionHint = block || (queue.defense ? (queue.waiting === "pending" ? "Waiting for defense."
+        : queue.waiting === "missing" ? "Defense unavailable. Skip this step or cancel the queue."
+        : "Choose Next or Resume to accept the defense result.")
+        : queue.waiting === "pending" ? "Waiting for the contest result."
+        : queue.waiting === "missing" ? "Contest unavailable. Skip this step or cancel the queue."
+        : queue.waiting ? "Choose Next or Resume before closing this contest."
+        : queue.message || queue.next.reason || queue.next.modifiers);
+    } else if (queue.active && !block) {
+      executionHint = "Queue finished. Further rolls are manual.";
+    }
+    if (defenseRequest?.pending && !defenseRequest.incoming && !this.#busy) {
+      executionHint = "Waiting for defense. Ending the turn expires this request.";
+    }
+    const blockers = confirmed && !queue.pending ? [
       { label: "Play move", reason: showMove && moveHint },
       ...buttons.filter(button => button.disabled),
       { label: "End turn", reason: endHint }
@@ -685,7 +806,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       navigation, prep, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       holds: grappleState(model, game.user.isGM),
-      contests: contestRows(model), contestEditing: this.#canRollDefense(model), request,
+      contests, contestEditing: this.#canRollDefense(model), request,
+      defenseRequest, requestDefense: draft.requestDefense, defenseHint: attackPlan && requestReason(model),
+      queue: (queue.active || (!confirmed && (attackPlan || grapple || feintSkills))) && queue, canExecute,
       contestModes: choices(MODES, contestMode(draft)),
       recordingGrapple: grapple && draft.grappling.action === "grapple",
       technical: game.settings.get(MODULE_ID, GRAPPLING_RULESET) === "technical",
@@ -763,6 +886,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name === "requestDefense") this.#update({ requestDefense: event.target.checked });
+      if (name === "stepCondition") TurnPlanner.#queueEdit.call(this, event, event.target);
       if (name === "contestMode" && MODES.some(item => item.id === value)) this.#update({ contestMode: value });
       if (name === "grapplingEnabled") this.#update({ grapplingEnabled: event.target.checked });
       if (["grappleAction", "grappleBase", "grappleModifier", "holdPenalty"].includes(name)) {
@@ -818,6 +943,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   _onClose(options) {
+    const run = this.#runs.get(this.#renderedKey);
+    if (run?.running) run.pause = true;
     this.clearCanvas();
     return super._onClose(options);
   }
@@ -861,7 +988,205 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#update({ attackChoices: readAttackChoices(choices) });
   }
 
-  static async #contest(event, button) {
+  static #queueEdit(_event, control) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || this.#busy || this.#confirmedManeuver(model)) return;
+    const { operation, index } = control.dataset;
+    const queue = readQueue(model.draft.queue);
+    const i = Number(index);
+    if (operation === "clear") return this.#update({ queue: [] });
+    if (queue.length && !plannedSteps(model.draft).length) return;
+    if (["add", "feint", "fill", "replace"].includes(operation)) {
+      const step = queueCandidate(model, operation === "feint" || (operation === "replace" && queue[i]?.kind === "feint"));
+      if (!step) return ui.notifications.warn("Choose a visible target and a valid check first.");
+      if (operation === "replace") {
+        if (!queue[i]) return;
+        queue[i] = { ...step, condition: queue[i].condition };
+      } else {
+        let count = 1;
+        if (operation === "fill") {
+          const effects = attackOptionEffects(model.token.actor, draftAttack(model), model.draft.maneuver, model.draft.attackChoices);
+          count = Math.max(effects.attacks || 1, model.draft.maneuver === "aoa_double" ? 2 : 1);
+          if (count > 20 || step.kind !== "attack") return;
+        }
+        for (let n = 0; n < count; n++) queue.push(step);
+      }
+    } else {
+      if (!queue[i]) return;
+      if (operation === "load") {
+        this.#focusSection = queue[i].kind === "feint" ? "feint" : "attack";
+        return this.#update(stepInputs(queue[i]));
+      }
+      if (operation === "remove") queue.splice(i, 1);
+      else if (operation === "up" || operation === "down") {
+        const j = i + (operation === "up" ? -1 : 1);
+        if (!queue[j]) return;
+        [queue[i], queue[j]] = [queue[j], queue[i]];
+      } else if (operation === "condition" && CONDITIONS.some(item => item.id === control.value)) queue[i].condition = control.value;
+      else return;
+    }
+    if (queue.length && ["success", "failure"].includes(queue[0].condition)) queue[0].condition = "always";
+    this.#focusSection = "queue";
+    this.#update({ queue: readQueue(queue) });
+  }
+
+  static async #queueRun(event, button) {
+    const model = this.#selection();
+    const run = this.#runs.get(model.key);
+    const { operation, turn, index } = button.dataset;
+    if (!run || run.turn !== model.turn || turn !== model.turn || model.key !== this.#renderedKey) return;
+    if (operation === "pause" && run.running) {
+      run.pause = true;
+      return void this.render();
+    }
+    if (run.running || this.#busy) return;
+    if (operation === "damage") {
+      if (run.results[index] !== "success" || run.steps[index]?.kind !== "attack") return;
+      const live = queueModel(model, run.steps[index]);
+      const reason = queueStepReason(live, run.steps[index]);
+      if (reason) return ui.notifications.warn(reason);
+      return this.#openWeapon(event, true, { ...live, resolvedStep: true });
+    }
+    if (Number(index) !== run.results.length || run.results.length >= run.steps.length) return;
+    if (operation === "skip" || operation === "cancel") {
+      run.waiting = null;
+      run.defense = null;
+      run.retry = false;
+      run.message = "";
+      if (operation === "skip") run.results.push("skipped");
+      else while (run.results.length < run.steps.length) run.results.push("canceled");
+      return void this.render();
+    }
+    if (["next", "resume", "request"].includes(operation)) await this.#executeQueue(event, run, operation);
+  }
+
+  async #executeQueue(event, run, mode) {
+    if (run.running) return;
+    run.running = true;
+    run.pause = false;
+    run.retry = false;
+    run.message = "";
+    const stop = message => { run.message = message; };
+    const current = () => {
+      const live = this.#selection();
+      if (live.turn !== run.turn || live.key !== this.#renderedKey || this.#runs.get(live.key) !== run
+        || !this.#canExecute(live) || game.paused || run.pause) return null;
+      return live;
+    };
+    const start = run.results.length;
+    try {
+      while (run.results.length < run.steps.length) {
+        const live = current();
+        if (!live) return stop("Queue paused. Review the turn and selection before continuing.");
+        const step = run.steps[run.results.length];
+        if (run.defense) {
+          const result = defenseResult(live, run.defense);
+          if (result === "pending" || result === "missing") return;
+          run.results.push(result);
+          run.defense = null;
+          if (mode === "next") return;
+          continue;
+        }
+        if (run.waiting) {
+          const result = contestResult(run, contestRows(live));
+          if (result === "pending") return stop("Waiting for the contest result.");
+          if (result === "missing") return stop("Contest unavailable. Skip this step or cancel the queue.");
+          run.results.push(result);
+          run.waiting = null;
+          if (mode === "next") return;
+          continue;
+        }
+        if (skipReason(run)) {
+          run.results.push("skipped");
+          if (mode === "next" || mode === "request") return;
+          continue;
+        }
+        if (step.condition === "pause" && (mode === "auto" || start !== run.results.length))
+          return stop(step.contestMode ? "Paused before the shared request." : "Paused before the next step. Choose Next or Resume.");
+        const model = queueModel(live, step);
+        const reason = queueStepReason(model, step);
+        if (reason) return stop(reason);
+        if (step.requestDefense && privateRoll(event)) return stop("Switch to public rolls before continuing.");
+        if (model.draft.route) {
+          if (mode !== "auto") return stop("Play or clear the queued move first.");
+          if (!await this.#move(step.kind === "attack", step)) return stop("Movement interrupted. Review your position.");
+          continue;
+        }
+        if (step.contestMode) {
+          if (mode !== "request" || start !== run.results.length) return stop("Review the shared roll, then choose Roll & request.");
+          const request = requestPlan(model, currentGrapple(model));
+          if (!request || request.reason) return stop(request?.reason || "Review the contest.");
+          run.waiting = await TurnPlanner.#contest.call(this, event, { dataset: {} }, step);
+          return stop(run.waiting ? "Review the result before continuing." : "Request not sent. Retry or skip.");
+        }
+        if (step.kind === "attack") {
+          const check = this.#weaponCheck(model, false, model.target.distance);
+          if (check.reason) return stop(check.reason);
+          const prep = bowPlan(model);
+          if (prep?.next) {
+            if (!await this.#checkPreparation(model, prep, event)) {
+              run.retry = true;
+              return stop("Preparation stopped. Review before retrying.");
+            }
+            if (mode === "next") return;
+            continue;
+          }
+        }
+        const result = step.kind === "attack" ? await this.#openWeapon(event, false, model)
+          : await this.#rollGrapple(event, model);
+        if (result?.defense) {
+          run.defense = result.defense;
+          return;
+        }
+        if (result === "unresolved") {
+          run.results.push(result);
+          return stop("Attack rolled. Resolve defense manually before continuing.");
+        }
+        if (!["success", "failure"].includes(result)) {
+          run.retry = true;
+          return stop("Roll not confirmed. Retry this step or skip it if already resolved.");
+        }
+        run.results.push(result);
+        if (mode === "next") return;
+      }
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Queue stopped", error);
+      stop("Queue stopped. Review the last roll before retrying.");
+    } finally {
+      run.running = false;
+      if (this.rendered) void this.render();
+    }
+  }
+
+  static async #defend(event, button) {
+    const initial = this.#selection();
+    if (!initial.key || initial.key !== this.#renderedKey || !this.#canRollDefense(initial)) return;
+    const live = () => {
+      const model = this.#selection();
+      return model.turn === initial.turn && model.token === initial.token && (!game.paused || game.user.isGM)
+        && (model.combatant.isOwner || game.user.isGM) ? model : null;
+    };
+    if (["dodge", "parry", "block"].includes(button.dataset.operation)) {
+      const reason = this.#rollWorkflowReason(initial);
+      if (reason || privateRoll(event)) return ui.notifications.warn(reason || "Use public rolls for shared defenses.");
+    }
+    this.#busy = "Resolving defense…";
+    void this.render();
+    try {
+      viewEncounter(initial.combat);
+      if (!await respondDefense(live, button.dataset, event)) {
+        ui.notifications.warn("Defense unchanged. Check the request and roll history before retrying.");
+      }
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Defense failed", error);
+      ui.notifications.warn("Defense could not be saved. Check the roll history and ask the GM to resolve it.");
+    } finally {
+      this.#busy = null;
+      void this.render();
+    }
+  }
+
+  static async #contest(event, button, queuedStep) {
     const initial = this.#selection();
     if (!initial.key || initial.key !== this.#renderedKey || !this.#canRollDefense(initial) || this.#savingHold) return;
     const { operation } = button.dataset;
@@ -890,7 +1215,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const model = live();
       if (!model || !this.#onTurn(model) || this.#confirmedManeuver(model) !== model.draft.maneuver
         || model.token.actor.system.conditions.maneuver !== model.draft.maneuver) return null;
-      return { model, plan: requestPlan(model, currentGrapple(model)) };
+      const liveStep = queuedStep ? queueModel(model, queuedStep) : model;
+      if (queuedStep && queueStepReason(liveStep, queuedStep)) return null;
+      return { model: liveStep, plan: requestPlan(liveStep, currentGrapple(liveStep)) };
     };
     this.#busy = "Updating contest…";
     try {
@@ -898,6 +1225,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         : await contestAction(live, button.dataset, score);
       if (!saved) ui.notifications.warn("Contest changed or unavailable. Review the current participants and rolls.");
       else if (operation !== "close" && this.#selection().key === initial.key) this.#focusSection = "contests";
+      if (saved && starting) return initial.combatant.getFlag(MODULE_ID, "contest")?.series;
     } catch (error) {
       console.error("GURPS Combat Oracle | Contest update failed", error);
       ui.notifications.warn("Could not save the contest. Check combatant permissions and try again.");
@@ -1114,6 +1442,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver });
       await whisperPlan(model);
+      const steps = plannedSteps(model.draft);
+      if (steps.length) {
+        this.#runs.set(model.key, newRun(model.turn, steps));
+        this.#drafts.update(model.key, { queue: [] });
+        this.#focusSection = "queue";
+      }
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver confirmation failed", error);
       ui.notifications?.error("The Game Aid could not confirm the maneuver. Check the Combat Tracker and try again.");
@@ -1123,6 +1457,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (this.rendered) void this.render();
     }
     if (!automatic) return;
+    const run = this.#runs.get(model.key);
+    if (run?.turn === model.turn) return this.#executeQueue(event, run, "auto");
 
     // Never continue on a newly selected token, another turn, or a substituted attack.
     const recheck = () => {
@@ -1137,6 +1473,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         return "Target unavailable. Choose a target to continue.";
       if (autoAttack) {
         if (!live.target) return "Choose a target before attacking.";
+        if (live.draft.requestDefense && privateRoll(event)) return "Use public rolls or turn off Request defense.";
+        const defenseProblem = requestReason(live);
+        if (defenseProblem) return defenseProblem;
         const attack = draftAttack(live);
         if (!attack || attack.id !== plannedAttack?.id || attack.label !== plannedAttack.label)
           return "Review the sheet attack before continuing.";
@@ -1202,8 +1541,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return this.#rollGrapple(event);
   }
 
-  async #rollGrapple(event) {
-    const model = this.#selection();
+  async #rollGrapple(event, model = this.#selection()) {
     if (!model.key || model.key !== this.#renderedKey || !this.#canExecute(model)) return;
     const plan = currentGrapple(model);
     if (!plan || contestMode(model.draft)) return;
@@ -1218,8 +1556,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const roll = check.attribute ? GURPS.parselink(check.id).action
         : { type: "skill-spell", name: check.label, isSkillOnly: true, isSpellOnly: false };
       model.target.token.setTarget(true, { releaseOthers: true });
-      await performAttack(GURPS, { ...roll, blindroll: rollIsBlind(event),
+      const completion = { rolled: false };
+      const success = await performAttack(GURPS, { ...roll, [ROLL_CHECK]: completion, blindroll: rollIsBlind(event),
         desc: `GCO · ${label}`, mod: modifier ? String(modifier) : undefined }, model.token.actor, event);
+      return success === true ? "success" : completion.rolled ? "failure" : null;
     } catch (error) {
       console.error("GURPS Combat Oracle | Grappling check failed", error);
       ui.notifications?.warn("Check the sheet and retry the grappling roll.");
@@ -1416,7 +1756,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return this.#move(false);
   }
 
-  async #move(autoAttack) {
+  async #move(autoAttack, firstStep) {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canExecute(model) || !model.draft.route) return;
     viewEncounter(model.combat);
@@ -1431,8 +1771,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       return;
     }
     if (autoAttack) {
-      const measured = distance(grid, check.endpoint, center(model.target.token));
-      const { reason } = this.#weaponCheck(model, false, measured);
+      const planned = firstStep ? queueModel(model, firstStep) : model;
+      if (!planned.target) return false;
+      const measured = distance(grid, check.endpoint, center(planned.target.token));
+      const { reason } = this.#weaponCheck(planned, false, measured);
       if (reason) {
         ui.notifications?.warn(`Automatic move stopped. ${reason} Use Play move to move separately.`);
         return;
@@ -1475,6 +1817,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const reason = weaponManeuverReason(model.draft.maneuver, attack);
     if (reason) return reason;
     if (!model.target) return "Choose a target to roll damage.";
+    if (!model.resolvedStep && model.draft.requestDefense) {
+      const row = defenseView(model);
+      if (row && !row.incoming && row.targetId === defenseTarget(model)?.id) {
+        if (row.pending) return "Wait for a defense response.";
+        if (row.result === "defended") return "Attack defended. Review or close the request.";
+      }
+    }
     if (!attack || typeof attack.damage !== "string" || !attack.damage.trim()) return "Choose a sheet attack with damage.";
     return this.#weaponWorkflowReason(model, attack);
   }
@@ -1598,19 +1947,23 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const effects = attackOptionEffects(token.actor, attack, draft.maneuver, draft.attackChoices);
     if (damage) return { attack, reason: this.#damageReason(model, attack) };
     const actual = forecast(model, attack, location, draft.maneuver, measured, effects);
-    return { attack, handoff: actual.roll?.handoff, reason: this.#rollReason(model, attack, actual) };
+    return { attack, roll: actual.roll, handoff: actual.roll?.handoff, reason: requestReason(model) || this.#rollReason(model, attack, actual) };
   }
 
-  async #openWeapon(event, damage) {
-    const model = this.#selection();
+  async #openWeapon(event, damage, model = this.#selection()) {
     if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
     if (isGrappling(model.draft)) return;
     const { token, target } = model;
     const prep = !damage && bowPlan(model);
     if (prep?.next) return ui.notifications?.warn(`Complete ${prep.next.label} first.`);
-    const { attack, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
+    const { attack, roll, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
     if (reason) {
       ui.notifications?.warn(reason);
+      return;
+    }
+    const defender = !damage && model.draft.requestDefense && defenseTarget(model);
+    if (defender && privateRoll(event)) {
+      ui.notifications.warn("Use public rolls or turn off Request defense.");
       return;
     }
     this.#stopPlot();
@@ -1626,12 +1979,32 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!damage) {
         action.itemPath = `@system.${attack.id}`;
         const previous = GURPS.lastTargetedRolls?.[token.id];
-        const success = await performAttack(GURPS, { ...action, ...handoff }, token.actor, event);
+        const completion = { rolled: false };
+        const success = await performAttack(GURPS, { ...action, ...handoff, [ROLL_CHECK]: completion }, token.actor, event);
         const result = GURPS.lastTargetedRolls?.[token.id];
         const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
-        if (prep?.enabled && (success === true || rolled)) {
+        if (prep?.enabled && (success === true || rolled || completion.rolled)) {
           this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
         }
+        if (defender && success === true) {
+          // The attack is already spent. Never offer a retry for a failed flag write.
+          try {
+            const live = this.#selection();
+            if (rolled && !result.isBlind && !privateRoll(event) && live.turn === model.turn && live.token === token) {
+              const selected = live.targets.find(item => item.token === target.token);
+              const defense = await sendDefense({ ...live, target: selected, draft: model.draft }, defender.id, roll, result.isCritSuccess === true);
+              if (defense) {
+                this.#focusSection = "defense";
+                return { defense };
+              }
+            }
+          } catch (error) {
+            console.error("GURPS Combat Oracle | Defense request failed", error);
+          }
+          ui.notifications.warn("Attack rolled. No defense request was confirmed. Resolve it manually.");
+          return "unresolved";
+        }
+        return success === true ? "success" : rolled || completion.rolled ? "failure" : null;
       } else await GURPS.performAction(action, token.actor, event, [target.name]);
     } catch (error) {
       console.error("GURPS Combat Oracle | Weapon roll failed", error);
@@ -1726,7 +2099,10 @@ Hooks.once("init", () => {
     "createWall", "deleteWall", "createRegion", "updateRegion", "deleteRegion", "createRegionBehavior",
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, (...args) => {
-      if (hook === "updateCombatant") notifyContest(...args);
+      if (hook === "updateCombatant") {
+        notifyContest(...args);
+        notifyDefense(...args);
+      }
       planner?.refresh();
     });
   }

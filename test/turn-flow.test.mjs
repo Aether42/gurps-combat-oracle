@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ROLL_CHECK } from "../scripts/maneuver-effects.mjs";
 import { check, outcome, notifyContest } from "../scripts/contests.mjs";
+import { notifyDefense } from "../scripts/active-defense.mjs";
 
 // Exercise the registered Foundry actions without a browser or a running world.
 let fixtureId = 0;
@@ -133,9 +134,9 @@ test("contest results compare success before margin and distinguish ties from re
   assert.equal(check(2, 3), null);
 });
 
-async function setupContest(mode = "quick", kind = "grapple") {
+async function setupParticipants() {
   const world = await setupHolds();
-  const { pc, foe, combat, token, guard, action, planner, edit, chooseManeuver } = world;
+  const { pc, foe, combat, token, guard, action, planner } = world;
   Object.assign(token, { id: "hero", name: "Aldric", visible: true });
   canvas.tokens.placeables.push(token);
   guard.document.parent = canvas.scene;
@@ -143,6 +144,8 @@ async function setupContest(mode = "quick", kind = "grapple") {
   guard.actor.name = "Guard";
   guard.actor.system.conditions = { maneuver: "attack" };
   pc.parent = combat;
+  foe.parent = combat;
+  combat.turns.push(foe);
   const totals = [9, 11, 8, 14];
   foundry.dice = { Roll: class {
     constructor(formula) { assert.equal(formula, "3d6"); }
@@ -158,6 +161,12 @@ async function setupContest(mode = "quick", kind = "grapple") {
   const contest = (operation, id, value, revision) => action("contest", {
     dataset: { id, operation, revision }, closest: () => ({ querySelector: () => ({ value }) })
   });
+  return Object.assign(world, { totals, select, contest });
+}
+
+async function setupContest(mode = "quick", kind = "grapple") {
+  const world = await setupParticipants();
+  const { chooseManeuver, edit, action } = world;
   if (kind === "feint") {
     GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, feint: {} }) };
     chooseManeuver("feint");
@@ -169,8 +178,208 @@ async function setupContest(mode = "quick", kind = "grapple") {
   edit("", "contestMode", mode);
   action("use");
   await action("confirm");
-  return Object.assign(world, { totals, select, contest });
+  return world;
 }
+
+async function setupDefense() {
+  const world = await setupParticipants();
+  const { guard, edit, action, planner, select } = world;
+  edit("", "grapplingEnabled", false);
+  edit("", "requestDefense", true);
+  Object.assign(guard.actor.system, { currentdodge: 9, equippedparry: "11F", equippedblock: 10 });
+  const sent = [];
+  GURPS.performAction = data => {
+    sent.push(data);
+    if (data.type === "attack") {
+      GURPS.lastTargetedRolls = { hero: { fromUser: game.user.id, thing: "Broadsword", ...world.attackResult } };
+      return world.hit ?? true;
+    }
+    if (data.type === "attackdamage") return true;
+    if (world.canceled) return false;
+    data[ROLL_CHECK].rolled = true;
+    return world.defended ?? true;
+  };
+  const view = async incoming => {
+    if (incoming !== undefined) await select(incoming);
+    return (await planner._prepareContext()).defenseRequest;
+  };
+  const defend = (operation, id) => action("defend", { dataset: { id, operation } });
+  return Object.assign(world, { view, sent, defend }, queueControls(world));
+}
+
+test("an incoming request uses the native off-turn roll with the attack adjustment once", async () => {
+  const world = await setupDefense();
+  const { pc, foe, confirm, view, sent, defend } = world;
+  await confirm();
+  const incoming = await view(true);
+  assert.ok(incoming.canReply);
+  assert.deepEqual(incoming.choices.map(row => row.score), [9, 11, 10]);
+  const notices = [];
+  ui.notifications.info = text => notices.push(text);
+  notifyDefense(pc, { flags: { "gurps-combat-oracle": pc.flags } });
+  assert.match(notices[0], /Guard/);
+  await Promise.all([defend("parry", incoming.id), defend("dodge", incoming.id)]);
+  await defend("block", incoming.id);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].attribute, "Parry");
+  assert.equal(sent[1].mod, "-1");
+  assert.equal(foe.flags.defenseReply.parry, 1);
+  assert.equal((await view(false)).status, "Defended");
+  notifyDefense(foe, { flags: { "gurps-combat-oracle": foe.flags } });
+  assert.equal(notices.length, 2);
+  assert.equal(world.combat.turn, 0);
+});
+
+test("a canceled defense remains open, a failed roll resolves and repeated blocks reset on initiative", async () => {
+  const world = await setupDefense();
+  const { confirm, view, defend, action, combat } = world;
+  await confirm();
+  const { id } = await view(true);
+  world.canceled = true;
+  await defend("block", id);
+  assert.ok((await view()).pending);
+  world.canceled = false;
+  world.defended = false;
+  await defend("block", id);
+  assert.equal((await view(false)).status, "Hit");
+  await action("roll", { dataset: { action: "roll" } });
+  const next = await view(true);
+  assert.equal(next.choices[2].reason, "Limit reached");
+  await defend("block", id);
+  assert.ok((await view()).pending);
+  combat.round++;
+  assert.equal(await view(), null);
+  await view(false);
+  await confirm();
+  assert.equal((await view(true)).choices[2].total, 0);
+});
+
+test("a queue waits for the matching response and branches on a defended attack without repeating it", async () => {
+  const { change, edit, confirm, run, view, defend, sent, queue } = await setupDefense();
+  change("add");
+  edit("", "requestDefense", false);
+  change("add");
+  change("condition", 1, "failure");
+  await confirm();
+  assert.equal((await queue()).waiting, "pending");
+  await run("resume", 0);
+  assert.equal(sent.length, 1);
+  const { id } = await view(true);
+  await defend("dodge", id);
+  await view(false);
+  assert.equal((await queue()).waiting, "defended");
+  await run("resume", 0);
+  const rows = (await queue()).rows;
+  assert.deepEqual(rows.map(row => row.result), ["defended", "success"]);
+  assert.equal(rows[0].damage, false);
+  assert.equal(sent.length, 3);
+});
+
+test("critical results bypass the response and GM rulings can be cleared", async () => {
+  const world = await setupDefense();
+  world.attackResult = { isCritSuccess: true };
+  await world.confirm();
+  const row = await world.view(true);
+  assert.equal(row.result, "hit");
+  assert.ok(!row.canReply);
+  await world.defend("defended", row.id);
+  assert.equal((await world.view()).result, "hit");
+  game.user.isGM = true;
+  await world.defend("defended", row.id);
+  assert.equal((await world.view()).result, "defended");
+  await world.defend("reset", row.id);
+  assert.equal((await world.view()).result, "hit");
+});
+
+test("native restrictions, manual decline and hidden or expired requests are respected", async () => {
+  const { confirm, view, defend, guard, token, sent, combat } = await setupDefense();
+  await confirm();
+  guard.document.getFlag = () => ({ canDefend: false });
+  const row = await view(true);
+  assert.ok(row.choices.every(choice => choice.reason));
+  await defend("dodge", row.id);
+  assert.equal(sent.length, 1);
+  token.visible = false;
+  assert.equal(await view(), null);
+  await defend("none", row.id);
+  token.visible = true;
+  assert.ok((await view()).pending);
+  await defend("none", row.id);
+  assert.equal((await view()).response, "No defense");
+  combat.turn++;
+  assert.equal(await view(), null);
+});
+
+test("misses, blind rolls and private modes do not send defense requests", async () => {
+  const world = await setupDefense();
+  world.hit = false;
+  await world.confirm();
+  assert.equal(await world.view(), null);
+  world.hit = true;
+  world.attackResult = { isBlind: true };
+  await world.action("roll", { dataset: { action: "roll" } });
+  assert.equal(await world.view(), null);
+  game.settings.get = () => "blindroll";
+  await world.action("roll", { dataset: { action: "roll" } });
+  assert.equal(world.sent.length, 2);
+  assert.equal(await world.view(), null);
+});
+
+test("a completed attack is not retried when a defense request cannot be saved", async () => {
+  const world = await setupDefense();
+  world.pc.setFlag = () => false;
+  world.change("add");
+  world.change("add");
+  await world.confirm();
+  const queue = await world.queue();
+  assert.equal(queue.done, 1);
+  assert.equal(queue.rows[0].result, "unresolved");
+  assert.equal(queue.retry, false);
+  assert.equal(world.sent.length, 1);
+  assert.match(world.warnings.at(-1), /Resolve it manually/);
+});
+
+test("a request closed during the native roll cannot receive a late reply", async () => {
+  const world = await setupDefense();
+  await world.confirm();
+  const { id } = await world.view(true);
+  GURPS.performAction = () => { delete world.pc.flags.defenseRequest; return true; };
+  await world.defend("dodge", id);
+  assert.equal(world.foe.flags.defenseReply, undefined);
+});
+
+test("pending and defended rolls hold back direct damage, and a GM can correct the outcome", async () => {
+  const world = await setupDefense();
+  const damage = () => world.action("damage", { dataset: { action: "damage" } });
+  await world.confirm();
+  await damage();
+  assert.equal(world.sent.length, 1);
+  const { id } = await world.view(true);
+  await world.defend("dodge", id);
+  await world.view(false);
+  await damage();
+  assert.equal(world.sent.length, 2);
+  game.user.isGM = true;
+  await world.defend("hit", id);
+  await damage();
+  assert.equal(world.sent.at(-1).type, "attackdamage");
+});
+
+test("defense counts include sheet use without doubling it and private defense results stay local", async () => {
+  const world = await setupDefense();
+  await world.confirm();
+  world.guard.document.getFlag = () => ({ totalParries: 2, totalBlocks: 1, extraBlocks: 1 });
+  const row = await world.view(true);
+  assert.equal(row.choices[1].total, 2);
+  assert.equal(row.choices[2].reason, "");
+  GURPS.performAction = () => {
+    GURPS.lastTargetedRolls.guard = { fromUser: game.user.id, isBlind: true };
+    return true;
+  };
+  await world.defend("block", row.id);
+  assert.ok((await world.view()).pending);
+  assert.equal(world.foe.flags.defenseReply, undefined);
+});
 
 test("a shared roll waits for consent, accepts one off-turn response and requires explicit hold confirmation", async () => {
   const { pc, foe, totals, select, contest, calls, planner } = await setupContest();
@@ -648,6 +857,209 @@ test("a saved option follows the player from Basic through confirmation and init
 
 const queued = { maneuver: "move_and_attack", targetId: "guard",
   route: { origin: { x: 0, y: 0, elevation: 0, level: null }, points: [{ x: 3, y: 0 }] } };
+
+function queueControls({ action, planner, initial }) {
+  const queue = async () => (await planner._prepareContext()).queue;
+  const change = (operation, index, value) => action("queueEdit", { dataset: { operation, index }, value });
+  const run = (operation, index) => action("queueRun", { dataset: { operation, index, turn: initial.turn } });
+  const confirm = async () => { action("use"); await action("confirm"); };
+  return { queue, change, run, confirm };
+}
+
+test("the queue moves once and rolls distinct targets, locations, checks and modifiers in edited order", async () => {
+  const world = await setup(queued);
+  const { guard, token, action, edit, calls } = world;
+  const { queue, change, confirm } = queueControls(world);
+  const system = token.actor.system;
+  const second = { ...guard, id: "second", name: "Second", setTarget: () => calls.push("second"),
+    actor: { system: { hitlocations: { a: { where: "Face", penalty: -5 } } } } };
+  canvas.tokens.placeables.push(second);
+  change("add");
+  system.melee.b = { ...system.melee.a, name: "Other" };
+  foundry.utils.getProperty = (actor, path) => path.split(".").reduce((obj, key) => obj?.[key], actor);
+  GURPS.findAttack = (_, label) => label.startsWith("Other") ? system.melee.b : system.melee.a;
+  GURPS.performAction = data => { calls.push([data.itemPath, data.mod]); return true; };
+  action("target", { dataset: { id: "second" } });
+  edit("", "attack", "melee.b");
+  edit("", "situational", "-1");
+  change("add");
+  change("up", 1);
+  change("load", 1);
+  edit("", "situational", "-2");
+  change("replace", 1);
+  change("add");
+  change("remove", 2);
+  assert.match((await queue()).rows[0].description, /Other.*Second.*Face/);
+  await confirm();
+  assert.deepEqual(calls, ["move_and_attack", "move", "second", ["@system.melee.b", "-10"], "target", ["@system.melee.a", "-6"]]);
+  assert.equal((await queue()).done, 2);
+});
+
+test("a canceled check retries once, a completed miss branches and skips do not replay", async () => {
+  const world = await setup({ targetId: "guard", attackChoices: { options: ["rapid"], rapidCount: 3 } });
+  const { queue, change, run, confirm } = queueControls(world);
+  const attempts = [];
+  GURPS.performAction = data => {
+    attempts.push(data.mod);
+    if (attempts.length === 2) data[ROLL_CHECK].rolled = true;
+    return attempts.length > 2;
+  };
+  change("fill");
+  change("condition", 1, "failure");
+  change("condition", 2, "failure");
+  await confirm();
+  assert.equal((await queue()).done, 0);
+  await Promise.all([run("resume", 0), run("resume", 0)]);
+  assert.deepEqual((await queue()).rows.map(row => row.result), ["failure", "success", "skipped"]);
+  await run("resume", 0);
+  assert.deepEqual(attempts, ["-12", "-12", "-12"]);
+});
+
+test("pause, skip and cancel preserve finished steps and never end the turn", async () => {
+  const world = await setup({ targetId: "guard", attackChoices: { options: ["dual"] } });
+  const { queue, change, run, confirm } = queueControls(world);
+  change("fill");
+  change("add");
+  assert.equal((await queue()).rows.length, 3);
+  let release;
+  GURPS.performAction = () => new Promise(resolve => { release = resolve; });
+  const running = confirm();
+  await new Promise(resolve => setImmediate(resolve));
+  await run("pause", 0);
+  release(true);
+  await running;
+  assert.equal((await queue()).done, 1);
+  await run("skip", 1);
+  await run("cancel", 2);
+  assert.deepEqual((await queue()).rows.map(row => row.result), ["success", "skipped", "canceled"]);
+  assert.equal(world.combat.turn, 0);
+});
+
+test("each queued bow attack checks preparation before rolling and stops at a failed check", async () => {
+  const world = await setupBow([true, true, false, true, true]);
+  const { queue, change, confirm, run } = queueControls(world);
+  change("add");
+  change("add");
+  await confirm();
+  assert.equal((await queue()).done, 1);
+  assert.deepEqual(world.calls, ["Fast-Draw (Arrow)", "Quick Ready", "target", "attack", "Fast-Draw (Arrow)"]);
+  await run("resume", 1);
+  assert.equal((await queue()).done, 2);
+  assert.equal(world.calls.filter(item => item === "attack").length, 2);
+});
+
+test("shared Feint waits for an explicit public request and the matching result before a dependent attack", async () => {
+  const world = await setupHolds();
+  const { chooseManeuver, edit, pc, foe, calls } = world;
+  const { queue, change, confirm, run } = queueControls(world);
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, aoa_feint: {} }) };
+  foundry.dice = { Roll: class { async evaluate() { return { total: 8 }; } } };
+  GURPS.performAction = data => { calls.push(data.type); return true; };
+  chooseManeuver("aoa_feint");
+  edit("", "feintSkill", "skills.a");
+  edit("", "contestMode", "quick");
+  change("feint");
+  change("add");
+  change("condition", 1, "success");
+  await confirm();
+  assert.equal(pc.flags.contest, undefined);
+  await run("request", 0);
+  assert.equal((await queue()).waiting, "pending");
+  await run("resume", 0);
+  assert.equal((await queue()).done, 0);
+  foe.flags.reply_pc = { id: pc.flags.contest.id, score: 10, total: 12 };
+  await run("resume", 0);
+  assert.deepEqual((await queue()).rows.map(row => row.result), ["success", "success"]);
+  assert.deepEqual(calls, ["aoa_feint", "target", "attack"]);
+});
+
+for (const interruption of ["hidden", "turn", "paused", "sheet"]) {
+  test(`queue rechecks live state after every roll · ${interruption}`, async () => {
+    const world = await setup();
+    const { change, confirm } = queueControls(world);
+    change("add");
+    change("add");
+    let rolls = 0;
+    GURPS.performAction = () => {
+      rolls++;
+      if (interruption === "hidden") world.guard.visible = false;
+      if (interruption === "turn") world.combat.turn++;
+      if (interruption === "paused") game.paused = true;
+      if (interruption === "sheet") world.token.actor.system.melee.a.name = "Changed";
+      return true;
+    };
+    await confirm();
+    assert.equal(rolls, 1);
+  });
+}
+
+test("All-Out Attack (Double) drafts reload and manual Next rolls only one action", async () => {
+  const world = await setup({ targetId: "guard" });
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, aoa_double: {} }) };
+  let stored;
+  localStorage.setItem = (_, value) => { stored = JSON.parse(value); };
+  world.chooseManeuver("aoa_double");
+  const editor = queueControls(world);
+  editor.change("fill");
+  assert.equal(stored.queue.length, 2);
+  world.chooseManeuver("attack");
+  assert.equal((await editor.queue()).rows.length, 0);
+  world.chooseManeuver("aoa_double");
+  const reloaded = await setup(stored);
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, aoa_double: {} }) };
+  GURPS.performAction = data => { reloaded.calls.push(data.type); return true; };
+  const { run, queue } = queueControls(reloaded);
+  reloaded.action("use");
+  reloaded.toggle(false);
+  await reloaded.action("confirm");
+  assert.equal((await queue()).done, 0);
+  await run("next", 0);
+  await run("next", 0);
+  assert.equal((await queue()).done, 1);
+  await run("damage", 0);
+  assert.deepEqual(reloaded.calls, ["aoa_double", "target", "attack", "target", "attackdamage"]);
+  await run("resume", 1);
+  assert.equal((await queue()).done, 2);
+});
+
+test("a solo check and an independent attack pause at the planned boundary", async () => {
+  const world = await setupJudo();
+  const { change, confirm, run, queue } = queueControls(world);
+  GURPS.performAction = data => { world.calls.push(data.name); return true; };
+  world.edit("", "grappleBase", "skills.a");
+  change("add");
+  world.edit("", "grapplingEnabled", false);
+  change("add");
+  change("condition", 1, "pause");
+  await confirm();
+  assert.deepEqual(world.calls, ["target", "Judo"]);
+  assert.equal((await queue()).done, 1);
+  await run("resume", 1);
+  assert.deepEqual(world.calls, ["target", "Judo", "target", "Broadsword (Swing)"]);
+});
+
+test("queued Regular Contests follow a repeat but reject an unrelated replacement", async () => {
+  const world = await setupHolds();
+  const { change, confirm, run, queue } = queueControls(world);
+  const { edit, action, pc, foe } = world;
+  foundry.dice = { Roll: class { async evaluate() { return { total: 9 }; } } };
+  edit("", "grappleBase", "skills.a");
+  edit("", "contestMode", "regular");
+  change("add");
+  await confirm();
+  await run("request", 0);
+  const first = pc.flags.contest;
+  foe.flags.reply_pc = { id: first.id, score: 12, total: 8 };
+  await action("contest", { dataset: { operation: "repeat", id: first.id } });
+  assert.notEqual(pc.flags.contest.id, first.id);
+  assert.equal((await queue()).waiting, "pending");
+  foe.flags.reply_pc = { id: pc.flags.contest.id, score: 12, total: 14 };
+  assert.equal((await queue()).waiting, "success");
+  pc.flags.contest.series = "unrelated";
+  await run("resume", 0);
+  assert.equal((await queue()).waiting, "missing");
+  assert.equal((await queue()).done, 0);
+});
 
 test("automatic confirmation plays one route then opens one attack, even on double click", async () => {
   const { action, planner, calls, combat, warnings } = await setup(queued);

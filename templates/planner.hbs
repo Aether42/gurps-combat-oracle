@@ -107,6 +107,39 @@
       {{/if}}
     </header>
 
+    {{#with defenseRequest}}
+      <section class="gco-grapple gco-defense" data-section="defense" aria-label="Active defense" tabindex="-1">
+        <h3>{{#if incoming}}Incoming attack{{else}}Active defense{{/if}}</h3>
+        {{#if unavailable}}<p>Opponent unavailable.</p>{{else}}
+          <div><b>{{name}}</b> · <strong role="status">{{status}}</strong></div>
+          <small class="gco-muted">Attack succeeded{{#if critical}} · critical{{/if}}{{#if response}} · {{response}}{{/if}}{{#if ruling}} · GM ruling{{/if}}</small>
+          {{#if canReply}}
+            <small>Sheet score and attack adjustment. The Game Aid handles other modifiers. The encounter shares your choice and result.</small>
+            {{#each choices}}
+              <div class="gco-defense-option">
+                <button type="button" data-action="defend" data-operation="{{id}}" data-id="{{../id}}" {{#if reason}}disabled{{else unless ../../contestEditing}}disabled{{/if}}>{{label}}{{#if score}} {{score}}{{/if}}</button>
+                <small>{{#if reason}}{{reason}}{{else}}GCO {{bonus}}{{/if}} · {{total}} used</small>
+              </div>
+            {{/each}}
+            <button type="button" data-action="defend" data-operation="none" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>No defense</button>
+          {{/if}}
+          {{#if gm}}
+            <details><summary>GM ruling</summary>
+              <div class="gco-action-row">
+                <button type="button" data-action="defend" data-operation="hit" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Hit</button>
+                <button type="button" data-action="defend" data-operation="defended" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Defended</button>
+                {{#if ruling}}<button type="button" data-action="defend" data-operation="reset" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Clear ruling</button>{{/if}}
+              </div>
+            </details>
+          {{/if}}
+        {{/if}}
+        {{#if canClose}}
+          {{#if ../queue.defense}}<small>Use Next or Resume to keep this result in the queue.</small>{{/if}}
+          <button type="button" class="gco-link" data-action="defend" data-operation="close" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Close request</button>
+        {{/if}}
+      </section>
+    {{/with}}
+
     {{#if contests.length}}
       <section class="gco-grapple" data-section="contests" aria-label="Contests" tabindex="-1">
         <h3>Contests</h3>
@@ -385,6 +418,11 @@
       {{#if attackRule.id}}<p>{{> gcoTerm attackRule}}</p>{{/if}}
       {{#if locationRule.id}}<p>{{> gcoTerm locationRule}}</p>{{/if}}
     </div>
+    <label class="gco-grapple-switch"><input type="checkbox" name="requestDefense" {{#if requestDefense}}checked{{/if}} {{#unless editing}}disabled{{/unless}}> Request defense on success</label>
+    {{#if requestDefense}}
+      <small class="gco-muted">Public rolls only. Shares the outcome and defense modifiers. Queued attacks wait for the response.</small>
+      {{#if defenseHint}}<small class="gco-missing">{{defenseHint}}</small>{{/if}}
+    {{/if}}
     {{/if}}
 
     {{#if prep}}
@@ -421,6 +459,61 @@
         {{#if prep.enabled}}
           <div class="gco-queue-row"><small>Odds before bucket and tagged effects.</small>
             <button type="button" data-action="prepOverride" data-step="reset" class="gco-link" {{#unless editing}}disabled{{/unless}}>Reset progress</button>
+          </div>
+        {{/if}}
+      </section>
+    {{/if}}
+
+    {{#if queue}}
+      <section class="gco-prep gco-actions" data-section="queue" tabindex="-1" aria-label="Action queue">
+        <div class="gco-queue-row">
+          <h3>Action queue</h3>
+          <span class="gco-muted">{{#if queue.active}}{{queue.done}} of {{queue.rows.length}} resolved{{else if queue.rows.length}}{{queue.rows.length}} planned{{else}}Optional{{/if}}</span>
+        </div>
+        {{#if queue.other}}
+          <small>Queue saved for {{queue.other}}. Switch back to use it or clear it to start another.</small>
+        {{else if maneuverEditing}}
+          <div class="gco-action-row">
+            {{#if feintSkills}}<button type="button" data-action="queueEdit" data-operation="feint" {{#unless queue.canFeint}}disabled{{/unless}}>Add Feint contest</button>{{/if}}
+            {{#if attackPlan}}<button type="button" data-action="queueEdit" data-operation="add" {{#unless queue.canAdd}}disabled{{/unless}}>Add attack</button>{{/if}}
+            {{#if grapple}}<button type="button" data-action="queueEdit" data-operation="add" {{#unless queue.canAdd}}disabled{{/unless}}>Add {{grapple.label}}</button>{{/if}}
+            {{#if queue.copies}}<button type="button" data-action="queueEdit" data-operation="fill">Add × {{queue.copies}}</button>{{/if}}
+          </div>
+          {{#if queue.rows.length}}
+            <small>Only listed steps run. Load a step, edit the draft, then choose Replace. Check your allowed attacks with the GM.</small>
+          {{else if feintSkills}}<small>Choose a shared contest for Feint. Add it before any follow-up.</small>
+          {{else}}<small>Choose a target and check, then add each roll in order.</small>{{/if}}
+        {{/if}}
+        {{#each queue.rows}}
+          <div class="gco-prep-step" {{#if current}}aria-current="step"{{/if}}>
+            <div><b>{{number}}. {{description}}</b>{{#if modifiers}} · {{modifiers}}{{/if}}</div>
+            {{#if reason}}<small class="gco-missing">{{reason}}</small>{{/if}}
+            {{#if ../queue.active}}
+              <div class="gco-queue-row"><span>{{#if result}}{{result}}{{else if current}}Current · {{condition}}{{else}}{{condition}}{{/if}}</span>
+                {{#if damage}}<button type="button" class="gco-link" data-action="queueRun" data-operation="damage" data-turn="{{../turn}}" data-index="{{index}}" {{#unless ../canExecute}}disabled{{/unless}}>Roll damage</button>{{/if}}
+              </div>
+            {{else}}
+              <div class="gco-action-row">
+                <button type="button" data-action="queueEdit" data-operation="load" data-index="{{index}}">Load</button>
+                <button type="button" data-action="queueEdit" data-operation="replace" data-index="{{index}}">Replace</button>
+                <button type="button" data-action="queueEdit" data-operation="up" aria-label="Move step {{number}} up" data-index="{{index}}" {{#if @first}}disabled{{/if}}>↑</button>
+                <button type="button" data-action="queueEdit" data-operation="down" aria-label="Move step {{number}} down" data-index="{{index}}" {{#if @last}}disabled{{/if}}>↓</button>
+                <button type="button" data-action="queueEdit" data-operation="remove" data-index="{{index}}">Remove</button>
+              </div>
+              <label>Run <select name="stepCondition" data-operation="condition" data-index="{{index}}">
+                {{#each conditions}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+              </select></label>
+            {{/if}}
+          </div>
+        {{/each}}
+        {{#if maneuverEditing}}
+          {{#if queue.other}}<button type="button" data-action="queueEdit" data-operation="clear">Clear saved queue</button>
+          {{else if queue.rows.length}}<button type="button" class="gco-link" data-action="queueEdit" data-operation="clear">Clear queue</button>{{/if}}
+        {{/if}}
+        {{#if queue.pending}}
+          <div class="gco-action-row">
+            <button type="button" data-action="queueRun" data-operation="skip" data-turn="{{turn}}" data-index="{{queue.done}}" {{#if queue.running}}disabled{{/if}}>Skip step</button>
+            <button type="button" data-action="queueRun" data-operation="cancel" data-turn="{{turn}}" data-index="{{queue.done}}" {{#if queue.running}}disabled{{/if}}>Cancel remaining</button>
           </div>
         {{/if}}
       </section>
@@ -557,6 +650,8 @@
         {{#if paused}}
           <p>Paused. Confirm now, then use the action buttons after play resumes.</p>
         {{else if automatic}}
+          {{#if queue.rows.length}}<p>Run listed steps after movement. Shared rolls need a separate click. Damage stays manual.</p>
+          {{else}}
           {{#if prep.next}}<p>Run pending checks after movement. A failed or canceled check stops the plan.</p>{{/if}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
           {{else if selected.route}}<p>No move queued. Choose Keep editing, then Use suggested path or Plot path to move first.</p>{{/if}}
@@ -564,12 +659,15 @@
           {{else if grapple}}<p>Roll your side only. Confirm eligibility and distance before executing.</p>
           {{else if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
           {{else}}<p>Other actions stay manual.</p>{{/if}}
+          {{/if}}
         {{else}}
           <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
         {{/if}}
+        {{#unless queue.rows.length}}
         {{#if details.breakdown}}<p class="gco-muted">{{details.breakdown}}</p>{{/if}}
         {{#if details.handoff}}<p>{{details.handoff}}</p>{{/if}}
         {{#each details.warnings}}<p class="gco-missing">{{this}}</p>{{/each}}
+        {{/unless}}
         {{#if recipient}}<p class="gco-muted">Plan whisper · {{recipient}}</p>{{/if}}
         <div class="gco-confirm-actions"><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">{{#if paused}}Confirm maneuver{{else if automatic}}Execute plan{{else}}Confirm maneuver{{/if}}</button></div>
       </section>
@@ -581,6 +679,12 @@
         {{#unless confirmed}}<button type="button" class="gco-primary" data-action="use" data-tooltip="Review your plan on your turn before applying it." {{#unless canUse}}disabled{{/unless}}>Use plan</button>{{/unless}}
         {{#unless confirmed}}{{#if canEndTurn}}<button type="button" data-action="endTurn" data-turn="{{turn}}" data-tooltip="Skip confirmation and advance initiative">End turn</button>{{/if}}{{/unless}}
       </footer>
+    {{#if queue.pending}}
+      <div class="gco-forecast"><button type="button" class="gco-link" data-action="jump" data-id="queue">Step {{queue.next.number}} of {{queue.rows.length}} · {{queue.next.description}}</button>
+        {{#if queue.waiting}}<small>{{#if queue.defense}}Defense · {{#if (eq queue.waiting "success")}}hit{{else}}{{queue.waiting}}{{/if}}{{else}}Contest · {{queue.waiting}}{{/if}}</small>
+        {{else if queue.shared}}<small>Shared scores and 3d6 · {{queue.next.modifiers}}</small>{{/if}}
+      </div>
+    {{else}}
     {{#if grapple}}
       <div class="gco-forecast">
         <strong>{{grapple.label}}{{#if grapple.check}} · {{grapple.check.label}} {{grapple.level}} · {{grapple.chance}} roll success{{/if}}</strong>
@@ -598,11 +702,23 @@
         {{#each details.warnings}}<p class="gco-missing">{{this}}</p>{{/each}}
       </div>
     {{/if}}
+    {{/if}}
     <section class="gco-execute" aria-label="Execute plan">
       <div class="gco-action-row">
+        {{#if queue.pending}}
+          {{#if queue.running}}
+            <button type="button" data-action="queueRun" data-operation="pause" data-turn="{{turn}}" {{#if queue.paused}}disabled{{/if}}>{{#if queue.paused}}Pausing…{{else}}Pause queue{{/if}}</button>
+          {{else if queue.shared}}
+            <button type="button" data-action="queueRun" data-operation="request" data-turn="{{turn}}" data-index="{{queue.done}}" {{#unless canExecute}}disabled{{/unless}}>Roll &amp; request</button>
+          {{else}}
+            <button type="button" data-action="queueRun" data-operation="next" data-turn="{{turn}}" data-index="{{queue.done}}" {{#unless canExecute}}disabled{{/unless}}>{{#if queue.retry}}Retry{{else}}Next{{/if}}</button>
+            <button type="button" class="gco-primary" data-action="queueRun" data-operation="resume" data-turn="{{turn}}" data-index="{{queue.done}}" {{#unless canExecute}}disabled{{/unless}}>Resume</button>
+          {{/if}}
+        {{else}}
         {{#if confirmed}}{{#if prep.next}}
           <button type="button" class="{{#unless canMove}}gco-primary{{/unless}}" data-action="prepRoll" data-step="{{prep.next.id}}" {{#if prep.reason}}disabled title="{{prep.reason}}"{{/if}}>{{#if prep.next.failed}}Retry{{else}}Roll{{/if}} {{prep.next.label}}</button>
         {{/if}}{{/if}}
+        {{/if}}
         {{#if confirmed}}{{#if showMove}}<button type="button" class="{{#if canMove}}gco-primary{{/if}}" data-action="move" {{#if moveHint}}title="{{moveHint}}"{{/if}} {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}{{/if}}
         {{#each buttons}}{{#if visible}}
           <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
