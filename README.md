@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.11
+## First turn in dev.12
 
 The top strip shows whose turn it is, whether the game is paused, and where the draft is saved. **Ready** shares your status with the table. You can still edit your draft. The controls at the bottom stay visible as you scroll.
 
@@ -19,7 +19,16 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 - On your turn, choose **Use plan**. Review the target, movement, action, roll forecast and whisper destination. **Keep editing** returns to the draft. **Execute plan** applies the maneuver, sends the configured summary, plays any queued path and starts one direct attack through the Game Aid. Damage and **End turn** stay manual.
 - For step-by-step play, uncheck **Execute automatically** and choose **Confirm maneuver**. GCO remembers your choice on confirmation. You can also change **Execute plans automatically** in the module settings. While paused, confirmation only applies the maneuver and sends the summary. Resume and use the action buttons to continue.
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
-- Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Check the skill breakdown against the Game Aid before rolling. GCO sends the location penalty. Account for other modifiers once and deduct planned FP manually.
+- Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and the adjustment GCO sends to the Game Aid. Deduct planned FP manually.
+
+### Attack modifiers
+
+The forecast starts with sheet skill and lists the adjustments before the final skill cap. **GCO sends** shows the part of the calculation passed with the attack. GCO recalculates this after confirming the maneuver and moving. The amount can change as the Game Aid activates the maneuver.
+
+- **Advanced → Attack options → Other skill modifier** accepts a signed whole number. Use it for visibility, target speed or other circumstances missing from the breakdown. A pin keeps its own value. Enter each adjustment once. Remove any manual bucket duplicates of planned options before rolling.
+- The forecast includes the current Modifier Bucket. When automatic tagged modifiers are enabled, GCO skips old tagged bucket entries and previews matching actor, item and observable target effects, including shock, posture, size, Aim and Evaluate. Unobservable target effects can still affect the Game Aid roll. With automatic tags off, use the bucket or the manual field for these effects.
+- GCO sends hit location, planned skill adjustments and any missing maneuver or range adjustment. The Game Aid supplies its own tagged modifiers and asks for shots on multi-shot attacks. Choose the forecast shot count in that prompt. Damage bonuses, defense penalties and FP are separate from this attack roll.
+- Example using skill 14, Telegraphic Attack (+4), a visibility bucket entry (−2) and a manual adjustment (−1) gives skill 15. GCO sends +3. The Game Aid already has the −2. Cancel the dialog and retry to check that the original bucket entry remains and the +3 appears once.
 - **End turn** advances initiative, even if you skip confirmation. A failed advance keeps the current turn available for another attempt.
 
 ## When execution stops
@@ -32,7 +41,7 @@ GCO starts one direct attack per confirmation using the Game Aid’s normal roll
 
 1. With your combatant open in the planner, click **Plot path**. Click the map to add a waypoint, or grab the token and drag its translucent preview to a destination. Release on the map to add that waypoint to the draft. The real token stays in place. Use **Undo waypoint** or **Clear path** to revise the route. Click **Done plotting** or press Escape to leave plotting mode. The path stays in your browser draft and appears as an overlay on your map.
 2. For step-by-step movement, choose **Use plan**, clear **Execute automatically** and choose **Confirm maneuver**. A target or route can be added after confirming. **Play move** checks the path against current walls, terrain cost, and remaining Move before sending it to Foundry’s native movement workflow. If the token moved since you plotted, clear the path and plot again from its current position.
-3. Check the attack forecast after the move. It uses the actual position if Foundry stops the token before the planned endpoint. In step-by-step mode, use **Roll attack**. It selects the draft target in Foundry and opens the Game Aid attack workflow from the current position. It sends the selected hit-location penalty and uses the Game Aid’s roll settings and Modifier Bucket for other modifiers.
+3. Check the attack forecast after the move. It uses the actual position if Foundry stops the token before the planned endpoint. In step-by-step mode, use **Roll attack**. It selects the draft target in Foundry and opens the Game Aid attack workflow from the current position with the calculated skill adjustment.
 
 Paths stay on the token’s current level and elevation. You can plot and play a path with no draft target. A target and an in-range sheet attack are required for **Roll attack**.
 
@@ -68,7 +77,7 @@ To check the comparison, give the Guard Dodge 8, Parry 10, Block 11, Torso DR 4,
 
 ### Combining attack options
 
-- Choose multiple **Attack options** in Advanced. GCO honors the Game Aid’s Combat Options settings for shared choices. Choose All-Out Attack variants and Move and Attack from the maneuver picker. A pin stores its own options and settings. Apply modifiers and spend FP through the Game Aid when you roll. [GURPS 4e Game Aid 0.18.27](https://github.com/crnormand/gurps/tree/v0.18.27)
+- Choose multiple **Attack options** in Advanced. GCO honors the Game Aid’s Combat Options settings for shared choices. Choose All-Out Attack variants and Move and Attack from the maneuver picker. A pin stores its own options and settings. Apply damage adjustments and spend FP through the Game Aid. [GURPS 4e Game Aid 0.18.27](https://github.com/crnormand/gurps/tree/v0.18.27)
 - **Rapid Strike** starts at two attacks. Each extra attack adds −6 to all strikes, or −3 with **Trained by a Master** or applicable **Weapon Master**. The planner reads sheet traits and lets you confirm Weapon Master coverage. Going above two attacks uses the cinematic rule. **Dual-Weapon Attack** uses its own two-attack sequence. Enter the technique bonus for the hand you are comparing and select **Off-Hand Attack** for the other hand when applicable. The planner recognizes **Ambidexterity** and accepts manual confirmation of off-hand training. [GURPS Basic Set, pp. 93, 99, 370 and 417](https://warehouse23.com/collections/gurps/products/gurps-basic-set-characters-and-campaigns) · [GURPS Martial Arts, pp. 83 and 127](https://warehouse23.com/products/gurps-martial-arts)
 - **Deceptive Attack** trades −2 skill for −1 active defense per level and requires effective skill 10 or higher. It conflicts with **Telegraphic Attack**. The optional ranged **Prediction Shot** uses the same trade for **Dodge**. Choose Dodge explicitly in the comparison to see that penalty. **Pop-Up Attack** models the shot from cover at −2. **Rapid Fire** uses shots selected up to a numeric, single-projectile Rate of Fire. Its odds are for the attack roll and damage is per projectile. Use the Game Aid to resolve recoil, multiple hits, and pellet loads. [GURPS Basic Set, pp. 369, 373 and 390](https://warehouse23.com/collections/gurps/products/gurps-basic-set-characters-and-campaigns) · [GURPS Martial Arts, pp. 113 and 121](https://warehouse23.com/products/gurps-martial-arts)
 - **Committed Attack** offers Determined (+2 skill) and Strong (+1 damage), each with an optional second Step at −2 to hit. **Defensive Attack** reduces damage by 2 or 1 per die, whichever is greater. Apply the form’s defense restrictions in the Game Aid. [GURPS Martial Arts, pp. 99–100](https://warehouse23.com/products/gurps-martial-arts)
@@ -115,7 +124,7 @@ Try Neutral, Friendly, and All in the target picker by changing the Guard’s di
 ## Scope and integration
 
 - Drafts live in the current browser profile, keyed by world, user, encounter, and combatant. They survive selection and view changes and reload in the same profile. Shared information is limited to the readiness status and any confirmed plan summary sent by the whisper setting.
-- The Game Aid’s sheet data supplies melee and ranged attacks, skill, and hit locations. The forecast uses 3d6, the standard minimum attack skill of 3, and automatic failure on 17 or 18. It accounts for the selected maneuver, the location penalty, and the configured range strategy for ranged attacks. Apply other situational modifiers, such as target size, shock, visibility, and Modifier Bucket entries, when rolling.
+- The Game Aid’s sheet data supplies melee and ranged attacks, skill, and hit locations. The forecast uses 3d6, the standard minimum attack skill of 3, and automatic failure on 17 or 18. It uses the configured range strategy for ranged attacks. Custom roll scripts, changes during a dialog and private target data can change the result.
 - Distances use Foundry’s measurement between the tokens’ center cells, or between their centers on a gridless scene. The suggested approach is a planning estimate. Oracle derives draft Move from the Game Aid’s movement mode, encumbrance, conditions, and the selected maneuver. Queued paths use Foundry’s token movement checks. Execution of a confirmed maneuver charges recorded movement for the current turn against its allowance. Foundry and the Game Aid adjudicate occupied spaces and attack conditions during play.
 - Confirming calls the Game Aid Token HUD’s `setManeuver` workflow on the owned combat token. **Play move** uses Foundry’s `TokenDocument.move`. **Roll attack** uses the Game Aid’s native weapon action. Drafting and opening the confirmation leave the current maneuver alone.
 

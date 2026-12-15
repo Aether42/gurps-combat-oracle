@@ -1,4 +1,5 @@
 import { attackDetails, planSummary, turnPhase } from "./turn-display.mjs";
+import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   maxRapidFireShots, rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
@@ -24,6 +25,7 @@ const yards = new Intl.NumberFormat("en", { style: "unit", unit: "yard", unitDis
 let currentMove;
 let sceneYardFactor;
 let tokenForActor;
+let getSizeModifier;
 let planner;
 
 function sceneMeasure() {
@@ -132,11 +134,23 @@ function forecast(model, attack, location, maneuver, measured, effects) {
   const yards = measured * factor;
   if (!weapon.contains(yards)) return { reason: attack.kind === "melee" ? "Outside melee reach" : "Outside weapon range" };
   const modifier = attack.kind === "melee" ? 0 : rangePenalty(yards);
-  const roll = attackRollPreview(attack, location, maneuver, modifier, effects);
-  if (!roll && effects?.minimumSkill && attackRollPreview(attack, location, maneuver, modifier, { ...effects, minimumSkill: null })) {
+  const settings = game.settings.get("gurps", "use-tagged-modifiers");
+  const defender = target.token.actor;
+  const visible = game.user.isGM || defender?.testUserPermission?.(game.user, "OBSERVER");
+  const adjustments = attackModifiers({
+    actor: token.actor, target: visible ? defender : null, attack, maneuver, settings,
+    localize: key => game.i18n.localize(key),
+    bucket: GURPS.ModifierBucket?.modifierStack?.modifierList, situational: effects?.situational,
+    size: visible && settings?.autoAdd && attack.kind === "melee" ? getSizeModifier?.(token, target.token) : null
+  });
+  const roll = attackRollPreview(attack, location, maneuver, modifier, effects, adjustments);
+  if (!roll && effects?.minimumSkill && attackRollPreview(attack, location, maneuver, modifier, { ...effects, minimumSkill: null }, adjustments)) {
     return { reason: "Deceptive Attack and Prediction Shot require effective skill 10 after modifiers." };
   }
-  return roll ? { roll } : { reason: "The sheet needs a skill, hit location penalty, and applicable attack modifiers." };
+  if (!roll) return { reason: "The sheet needs a skill, hit location penalty, and applicable attack modifiers." };
+  roll.unseenTarget = settings?.autoAdd && !visible;
+  roll.handoff = attackHandoff(roll, location, effects);
+  return { roll };
 }
 
 function planOption(maneuver, model, attack, location, activeManeuver, moved, effects) {
@@ -194,6 +208,7 @@ function comparisonCard(model, { title, attack, location, maneuver, choices, eff
   return {
     title, weapon: attack && term(attack.label, "term", attack.originalName, attack.name),
     location: location && term(location.id, "term"), options,
+    breakdown: roll && attackDetails(attack, location, roll, effects, choices).breakdown,
     maneuver: term(maneuverLabel(maneuver), "maneuver"), damage: attack?.damage,
     mightyBonus: outcome && mightyBonus, strongBonus: outcome && (strongBonus || committedBonus), damagePenalty: outcome && damagePenalty,
     attacks: !effects.reason && effects.rapid && effects.attacks, dual: !effects.reason && effects.dual, rapidPenalty: effects.rapidPenalty,
@@ -487,6 +502,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         return armor ? { ...entry, label: `${entry.label} · DR ${armor.label}` } : entry;
       });
       comparison = {
+        situational: attackChoices.situational,
         open: this.#comparisonOpen, pinned: Boolean(draft.pinned),
         options: ATTACK_OPTIONS.filter(option => attackChoices.options.includes(option.id)
           || attackOptionEnabled(option) && (!attack || !option.kind || option.kind === attack.kind)).map(option => {
@@ -690,7 +706,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (name === "posture" && (!value || getPostures().some(entry => entry.id === value))) {
         this.#update({ posture: value }, { keepConfirmation: true });
       }
-      if (["attackOption", "rapidCount", "rapidMastery", "deception", "dualTraining", "dualSameTarget",
+      if (["attackOption", "situational", "rapidCount", "rapidMastery", "deception", "dualTraining", "dualSameTarget",
         "offHandTraining", "committedStep", "shots"].includes(name)) this.#editAttackChoices(event.target);
       if (name === "defenseType" && DEFENSE_OPTIONS.some(entry => entry.id === value)) {
         this.#update({ defenseType: value }, { keepConfirmation: true });
@@ -733,7 +749,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         return;
       }
     }
-    if (["rapidCount", "deception", "dualTraining", "shots"].includes(name)) choices[name] = number(value);
+    if (["rapidCount", "deception", "dualTraining", "shots", "situational"].includes(name)) choices[name] = number(value);
     if (["dualSameTarget", "offHandTraining", "committedStep"].includes(name)) choices[name] = checked;
     if (name === "rapidMastery") choices.mastery = value;
     this.#update({ attackChoices: readAttackChoices(choices) });
@@ -1218,16 +1234,16 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const attack = draftAttack(model);
     const location = getHitLocations(target?.token.actor).find(entry => entry.id === draft.locationId);
     const effects = attackOptionEffects(token.actor, attack, draft.maneuver, draft.attackChoices);
-    const reason = damage ? this.#damageReason(model, attack)
-      : this.#rollReason(model, attack, forecast(model, attack, location, draft.maneuver, measured, effects));
-    return { attack, location, reason };
+    if (damage) return { attack, reason: this.#damageReason(model, attack) };
+    const actual = forecast(model, attack, location, draft.maneuver, measured, effects);
+    return { attack, handoff: actual.roll?.handoff, reason: this.#rollReason(model, attack, actual) };
   }
 
   async #openWeapon(event, damage) {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
     const { token, target } = model;
-    const { attack, location, reason } = this.#weaponCheck(model, damage, target?.distance);
+    const { attack, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
     if (reason) {
       ui.notifications?.warn(reason);
       return;
@@ -1244,10 +1260,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       };
       if (!damage) {
         action.itemPath = `@system.${attack.id}`;
-        action.mod = location.penalty ? String(location.penalty) : undefined;
-        action.desc = "Planned hit location";
-      }
-      await GURPS.performAction(action, token.actor, event, damage ? [target.name] : []);
+        await performAttack(GURPS, { ...action, ...handoff }, token.actor, event);
+      } else await GURPS.performAction(action, token.actor, event, [target.name]);
     } catch (error) {
       console.error("GURPS Combat Oracle | Weapon roll failed", error);
       ui.notifications?.error(damage ? "The Game Aid could not open the damage roll."
@@ -1327,6 +1341,7 @@ Hooks.once("init", () => {
   Hooks.on("refreshToken", (token, flags) => planner?.refreshTargetHighlight(token, flags));
   Hooks.on("renderCombatTracker", renderTrackerReadiness);
   Hooks.on("canvasTearDown", () => planner?.clearCanvas());
+  Hooks.on("updateUser", user => { if (user.id === game.user.id) planner?.refresh(); });
   for (const hook of ["canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",
     "deleteCombatant", "createToken", "updateToken", "deleteToken", "updateActor", "createItem", "updateItem",
@@ -1340,11 +1355,12 @@ Hooks.once("init", () => {
 Hooks.once("ready", async () => {
   if (game.system.id !== "gurps") return;
   const systemFile = path => new URL(`../../../systems/gurps/module/${path}`, import.meta.url).href;
-  const [movement, lengths, tokens, actions] = await Promise.allSettled([
+  const [movement, lengths, tokens, actions, modifiers] = await Promise.allSettled([
     import(systemFile("actor/move.js")), import(systemFile("data/common/length.js")), import(systemFile("utilities/token.js")),
-    import(systemFile("token-actions.js"))
+    import(systemFile("token-actions.js")), import(systemFile("actor/effect-modifier-popout.js"))
   ]);
   if (movement.status === "fulfilled") currentMove = movement.value.currentMove;
+  if (modifiers.status === "fulfilled") getSizeModifier = modifiers.value.getSizeModifier;
   if (tokens.status === "fulfilled") tokenForActor = tokens.value.getTokenForActor;
   if (actions.status === "fulfilled") installManeuverTracking(actions.value.TokenActions);
   if (lengths.status === "fulfilled") {

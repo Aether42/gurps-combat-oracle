@@ -70,6 +70,7 @@ export function readAttackChoices(value, legacyOption) {
     dualSameTarget: value?.dualSameTarget !== false,
     offHandTraining: value?.offHandTraining === true,
     committedStep: value?.committedStep === true,
+    situational: Number.isSafeInteger(value?.situational) ? value.situational : 0,
     shots: Number.isSafeInteger(value?.shots) && value.shots >= 2 ? value.shots : 2
   };
 }
@@ -179,6 +180,7 @@ export function attackOptionEffects(actor, attack, maneuver, choices) {
     + (has("committedDetermined") ? 2 : 0) - (committed && choices.committedStep ? 2 : 0);
   return {
     reason, attacks, rapid, dual, rapidPenalty, fpCost, mighty, mastery, volleyBonus, shots,
+    situational: choices.situational ?? 0,
     fpAvailable: number(actor?.system?.FP?.value),
     skillModifier: criticalSkillModifier + (telegraphic ? 4 : 0), criticalSkillModifier,
     defenseBonus: (telegraphic ? 2 : 0) - (has("deceptive") ? deceptive : 0) - (dual && choices.dualSameTarget ? 1 : 0),
@@ -226,6 +228,7 @@ export function getAttacks(actor) {
         originalName: entry.originalName,
         mode: entry.mode,
         rof: entry.rof,
+        modifierTags: entry.modifierTags,
         label: entry.mode ? `${entry.name} (${entry.mode})` : entry.name,
         kind,
         level: number(entry.level) ?? number(entry.import),
@@ -367,7 +370,7 @@ export function attackChance(skill) {
   return successes / 216;
 }
 
-export function attackRollPreview(attack, location, maneuver, rangeModifier, effects = {}) {
+export function attackRollPreview(attack, location, maneuver, rangeModifier, effects = {}, adjustments = {}) {
   if (attack?.level == null || location?.penalty == null || rangeModifier == null) return null;
   if (weaponManeuverReason(maneuver, attack)) return null;
   if (typeof effects === "string") effects = attackOptionEffects(null, attack, maneuver, readAttackChoices(null, effects));
@@ -380,14 +383,14 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier, eff
     if (attack.bulk === null) return null;
     maneuverModifier = -Math.max(2, Math.abs(attack.bulk));
   }
-  const cap = moving && attack.kind === "melee" ? 9 : Infinity;
-  const base = attack.level + location.penalty + rangeModifier + maneuverModifier;
+  const cap = Math.min(moving && attack.kind === "melee" ? 9 : Infinity, adjustments.cap ?? Infinity);
+  const base = attack.level + location.penalty + rangeModifier + maneuverModifier + (adjustments.total ?? 0);
   const skill = Math.min(cap, base + (effects.skillModifier ?? 0));
   const criticalSkill = Math.min(cap, base + (effects.criticalSkillModifier ?? 0));
   if (effects.minimumSkill && skill < effects.minimumSkill) return null;
   const criticalLimit = criticalSkill >= 16 ? 6 : criticalSkill >= 15 ? 5 : 4;
   return {
-    skill, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
+    skill, adjustments, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
     defenseBonus: effects.defenseBonus ?? 0, dodgeBonus: effects.dodgeBonus ?? 0, rangeModifier, maneuverModifier, cap
   };
 }

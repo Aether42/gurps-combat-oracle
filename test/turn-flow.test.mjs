@@ -167,6 +167,56 @@ test("a Move plan ignores an old attack target and does not roll", async () => {
   assert.deepEqual(calls, ["move", "move"]);
 });
 
+test("automatic and manual attacks read current modifiers, respect target permissions and leave damage untouched", async () => {
+  const { action, token, guard, planner, toggle } = await setup({
+    targetId: "guard", attackChoices: { options: ["telegraphic"], situational: -1 }
+  });
+  const sent = [];
+  const originalGet = game.settings.get;
+  game.settings.get = (scope, key) => key === "use-tagged-modifiers"
+    ? { autoAdd: true, allAttackRolls: "hit", allMeleeRolls: "melee" } : originalGet(scope, key);
+  GURPS.performAction = data => sent.push(data);
+  GURPS.ModifierBucket = { modifierStack: { modifierList: [{ modint: -2, desc: "visibility" }] } };
+  token.actor.system.conditions.self = { modifiers: ["-1 shock #hit"] };
+  guard.actor.system.conditions = { target: { modifiers: ["+2 size #hit @sizemod"] } };
+  const hidden = await planner._prepareContext();
+  assert.equal(hidden.selected.roll.skill, 14);
+  assert.match(hidden.details.warnings.join(" "), /Private target/);
+  assert.doesNotMatch(hidden.details.breakdown, /size/);
+  guard.actor.testUserPermission = () => true;
+  action("use");
+  toggle(true);
+  const visible = await planner._prepareContext();
+  assert.equal(visible.selected.roll.skill, 16);
+  assert.match(visible.details.breakdown, /size \+2/);
+  await action("confirm");
+  assert.equal(sent[0].mod, "3");
+  GURPS.ModifierBucket.modifierStack.modifierList = [];
+  assert.match((await planner._prepareContext()).forecastLabel, /Skill 18/);
+  await action("roll", { dataset: { action: "roll" } });
+  await action("damage", { dataset: { action: "damage" } });
+  assert.equal(sent[1].mod, "3");
+  assert.equal(sent[2].type, "attackdamage");
+  assert.equal(sent[2].mod, undefined);
+});
+
+test("a maneuver tag added during confirmation replaces the draft handoff after movement", async () => {
+  const { action, token, planner } = await setup(queued);
+  game.settings.get = (_, key) => key === "use-tagged-modifiers"
+    ? { autoAdd: true, allMeleeRolls: "melee" } : "off";
+  const sent = [];
+  GURPS.performAction = data => sent.push(data);
+  token.setManeuver = id => {
+    token.actor.system.conditions = { maneuver: id, usermods: ["-4 moving *Max:9 #melee #maneuver @man:move_and_attack"] };
+  };
+  action("use");
+  assert.equal((await planner._prepareContext()).selected.roll.handoff.mod, "-4");
+  await action("confirm");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].mod, undefined);
+  assert.match((await planner._prepareContext()).forecastLabel, /Skill 9/);
+});
+
 for (const interruption of ["blocked", "short", "hidden", "turn", "range", "paused", "maneuver"]) {
   test(`automatic attack stops on interruption: ${interruption}`, async () => {
     const { action, token, calls, guard, combat, planner } = await setup(queued);

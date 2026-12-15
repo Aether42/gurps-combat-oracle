@@ -191,6 +191,8 @@
     {{#if comparison}}
       <fieldset class="gco-attack-options">
         <legend>Attack options</legend>
+        <label>Other skill modifier <input type="number" step="1" name="situational" value="{{comparison.situational}}" {{#unless editing}}disabled{{/unless}}></label>
+        <p class="gco-muted">Enter visibility, speed or other adjustments missing from the forecast. Leave out anything already in the bucket.</p>
         <div class="gco-option-choices">
           {{#each comparison.options}}
             <div class="gco-option-choice" {{#if reason}}title="{{reason}}"{{/if}}>
@@ -312,6 +314,7 @@
                   {{#if location}}<p>{{> gcoTerm location}} · DR {{armor}}{{#if effectiveDR}} · effective DR {{effectiveDR}}{{/if}}</p>{{/if}}
                   {{#if damage}}<p>Sheet damage · {{damage}}{{#if mightyBonus}} · Mighty Blow +{{mightyBonus}}{{/if}}{{#if strongBonus}} · Strong +{{strongBonus}}{{/if}}{{#if damagePenalty}} · −{{damagePenalty}} option penalty{{/if}}{{#if halfDamage}} · half damage at this range{{/if}}</p>{{/if}}
                   {{#if position}}<p>{{position}}</p>{{/if}}
+                  {{#if breakdown}}<p>{{breakdown}}</p>{{/if}}
                   <dl>
                     <div><dt>Effective skill</dt><dd>{{#if attackChance}}{{skill}}{{else}}—{{/if}}</dd></div>
                     <div><dt>Attack roll succeeds</dt><dd>{{#if attackChance}}{{attackChance}}{{else}}—{{/if}}</dd></div>
@@ -324,7 +327,7 @@
                 </article>
               {{/each}}
             </div>
-            <p class="gco-muted">Averages assume a normal hit. Apply attack options, FP costs, and situational modifiers when rolling in the Game Aid.</p>
+            <p class="gco-muted">Averages assume a normal hit. Apply damage adjustments and FP costs separately.</p>
           {{/if}}
         </div>
       </section>
@@ -346,11 +349,14 @@
         {{else if automatic}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
           {{else if selected.route}}<p>No move queued. Use Keep editing → Plot path to move first.</p>{{/if}}
-          {{#if autoAttack}}<p>Start one Game Aid attack if in range. Check modifiers in the Game Aid. Damage and End turn stay manual.</p>
+          {{#if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
           {{else}}<p>Use the action buttons after movement.</p>{{/if}}
         {{else}}
           <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
         {{/if}}
+        {{#if details.breakdown}}<p class="gco-muted">{{details.breakdown}}</p>{{/if}}
+        {{#if details.handoff}}<p>{{details.handoff}}</p>{{/if}}
+        {{#each details.warnings}}<p class="gco-missing">{{this}}</p>{{/each}}
         {{#if recipient}}<p class="gco-muted">Plan whisper · {{recipient}}</p>{{/if}}
         <div class="gco-confirm-actions"><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">{{#if paused}}Confirm maneuver{{else if automatic}}Execute plan{{else}}Confirm maneuver{{/if}}</button></div>
       </section>
@@ -365,9 +371,10 @@
         {{#if forecastLabel}}<strong>{{forecastLabel}}</strong>
           <p class="gco-muted">{{details.breakdown}}</p>
         {{else}}{{#unless confirmed}}<p>{{selected.reason}}</p>{{/unless}}{{/if}}
-        {{#if details.options}}<p class="gco-missing">{{#if details.invalid}}Review in Advanced{{else}}Apply in Game Aid{{/if}} · {{details.options}}</p>{{/if}}
+        {{#if details.options}}<p class="gco-muted">{{#if details.invalid}}Review in Advanced{{else}}Planned{{/if}} · {{details.options}}</p>{{/if}}
         {{#if details.shortfall}}<p class="gco-missing">Planned cost exceeds available FP.</p>{{/if}}
-        {{#if confirmed}}<p class="gco-muted">GCO sends the location penalty. Check other modifiers in Game Aid.</p>{{/if}}
+        {{#if details.handoff}}<p class="gco-muted">{{details.handoff}}</p>{{/if}}
+        {{#each details.warnings}}<p class="gco-missing">{{this}}</p>{{/each}}
       </div>
     {{/if}}
     <section class="gco-execute" aria-label="Execute plan">

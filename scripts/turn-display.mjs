@@ -20,12 +20,24 @@ export function attackDetails(attack, location, roll, effects, choices) {
   if (roll) {
     parts.push(`Sheet ${attack.level}`);
     for (const [name, value] of [["location", location.penalty], ["range", roll.rangeModifier],
-      ["maneuver", roll.maneuverModifier], ["options", effects.skillModifier]]) {
+      ["maneuver", roll.maneuverModifier], ["options", effects.skillModifier - (effects.volleyBonus ?? 0)],
+      ["volley", effects.volleyBonus], ...(roll.adjustments?.rows ?? [])]) {
       if (value) parts.push(`${name} ${value > 0 ? "+" : "−"}${Math.abs(value)}`);
     }
     if (Number.isFinite(roll.cap)) parts.push(`cap ${roll.cap}`);
   }
-  return { breakdown: parts.join(" · "), options: options.join(" + "), invalid: effects.reason,
+  const mod = Number(roll?.handoff?.mod ?? 0);
+  const handoff = roll && (roll.handoff?.mod
+    ? `GCO sends ${mod > 0 ? "+" : ""}${mod} · ${roll.handoff.desc.replace(/^GCO · /, "")}`
+    : "No extra modifier from GCO.");
+  const warnings = [];
+  if (roll?.unseenTarget) warnings.push("Private target modifiers may change the roll.");
+  if (effects.heroicCharge && Number.isFinite(roll?.adjustments?.cap)) {
+    warnings.push(`The Game Aid still caps skill at ${roll.cap}. Review the cap before rolling Heroic Charge.`);
+  }
+  if (effects.shots) warnings.push(`Choose ${effects.shots} shots in the Game Aid to match the forecast.`);
+  return { breakdown: parts.join(" · "), handoff, warnings,
+    options: options.join(" + "), invalid: effects.reason,
     shortfall: Boolean(cost && effects.fpAvailable != null && cost > effects.fpAvailable) };
 }
 
