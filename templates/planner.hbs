@@ -75,9 +75,11 @@
         <p><b>Prepare</b> while others act. Jump to a section above. A check means a choice is set. Ready shares your status and keeps your draft private.</p>
         {{#if movementSection}}<p><b>Move</b> by queuing a path first. Plot path lets you click waypoints or drag a preview. Escape finishes plotting.</p>{{/if}}
         {{#if attackPlan}}<p><b>Attack</b> shows roll success. Open Compare attacks to account for a defense or pin a second choice.</p>{{/if}}
+        {{#if prep}}<p><b>Prep</b> tracks optional checks for this bow across turns. Choose the sheet skills and modifiers your table uses. Mark complete records a table ruling without rolling.</p>{{/if}}
         {{#if spellPlan}}<p><b>Spell</b> lets you select a sheet spell and an optional target. Roll it after confirmation.</p>{{/if}}
         <p><b>Use plan</b> opens a review on your turn. Uncheck Execute automatically to move and act one step at a time.</p>
         <p><b>End turn</b> advances initiative and clears Ready. It can skip an unfinished plan.</p>
+        <p><b>Grappling</b> uses {{grapplingRuleset}} at this table. Resolve rolls and effects manually.</p>
       </aside>
     {{/if}}
     <header class="gco-character">
@@ -226,7 +228,48 @@
       {{#if attackRule.id}}<p>{{> gcoTerm attackRule}}</p>{{/if}}
       {{#if locationRule.id}}<p>{{> gcoTerm locationRule}}</p>{{/if}}
     </div>
+    {{/if}}
 
+    {{#if prep}}
+      <section class="gco-prep" data-section="prep" aria-label="Bow preparation">
+        <div class="gco-queue-row">
+          <h3>Bow preparation</h3>
+          <span class="gco-muted">{{#if prep.enabled}}{{prep.completed}} of {{prep.total}} complete{{else}}Optional{{/if}}</span>
+        </div>
+        {{#if prep.ready}}
+          <div class="gco-fields"><label>Bow <select name="readyBow" {{#unless editing}}disabled{{/unless}}>
+            {{#each prep.bows}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+          </select></label></div>
+        {{/if}}
+        {{#each prep.steps}}
+          <div class="gco-prep-step">
+            <label><input type="checkbox" name="prepEnabled" data-step="{{id}}" {{#if enabled}}checked{{/if}} {{#unless ../editing}}disabled{{/unless}}> {{label}}
+              {{#if done}}<strong>✓ Complete</strong>{{else if failed}}<strong class="gco-missing">Failed</strong>{{else if current}}<strong>Next</strong>{{/if}}
+            </label>
+            {{#if enabled}}
+              <div class="gco-prep-select">
+                <label>Sheet skill<select name="prepSkill" data-step="{{id}}" {{#unless ../editing}}disabled{{/unless}}>
+                  <option value="" disabled {{#unless skill}}selected{{/unless}}>Choose a skill</option>
+                  {{#each skills}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}} ({{level}})</option>{{/each}}
+                </select></label>
+                <label>Modifier<input type="number" step="1" name="prepModifier" data-step="{{id}}" value="{{modifier}}" {{#unless ../editing}}disabled{{/unless}}></label>
+              </div>
+              <div class="gco-queue-row">
+                {{#if skill}}<span>Skill {{level}} · {{chance}}</span>{{else}}<span class="gco-missing">Choose your table’s skill.</span>{{/if}}
+                {{#if current}}<button type="button" data-action="prepOverride" data-step="{{id}}" class="gco-link" {{#unless ../editing}}disabled{{/unless}}>Mark complete</button>{{/if}}
+              </div>
+            {{/if}}
+          </div>
+        {{/each}}
+        {{#if prep.enabled}}
+          <div class="gco-queue-row"><small>Odds before bucket and tagged effects.</small>
+            <button type="button" data-action="prepOverride" data-step="reset" class="gco-link" {{#unless editing}}disabled{{/unless}}>Reset progress</button>
+          </div>
+        {{/if}}
+      </section>
+    {{/if}}
+
+    {{#if attackPlan}}
     <div class="gco-shortcuts">
       <button type="button" data-action="jump" data-id="options" data-tooltip="Open Advanced to edit modifiers and combat options">Attack options</button>
       <button type="button" data-action="jump" data-id="compare" data-tooltip="Open Advanced to compare a pin and select a defense">Compare attacks</button>
@@ -357,10 +400,11 @@
         {{#if paused}}
           <p>Paused. Confirm now, then use the action buttons after play resumes.</p>
         {{else if automatic}}
+          {{#if prep.next}}<p>Run pending checks after movement. A failed or canceled check stops the plan.</p>{{/if}}
           {{#if hasRoute}}<p>Play the queued move. Stop if the path is blocked or cut short.</p>
           {{else if selected.route}}<p>No move queued. Choose Keep editing, then Use suggested path or Plot path to move first.</p>{{/if}}
           {{#if autoAttack}}<p>Start one Game Aid attack if in range. Damage and End turn stay manual.</p>
-          {{else}}<p>Use the action buttons after movement.</p>{{/if}}
+          {{else}}<p>Other actions stay manual.</p>{{/if}}
         {{else}}
           <p class="gco-muted">Applies the maneuver only. You control movement and rolls.</p>
         {{/if}}
@@ -391,6 +435,9 @@
     {{/if}}
     <section class="gco-execute" aria-label="Execute plan">
       <div class="gco-action-row">
+        {{#if confirmed}}{{#if prep.next}}
+          <button type="button" class="{{#unless canMove}}gco-primary{{/unless}}" data-action="prepRoll" data-step="{{prep.next.id}}" {{#if prep.reason}}disabled title="{{prep.reason}}"{{/if}}>{{#if prep.next.failed}}Retry{{else}}Roll{{/if}} {{prep.next.label}}</button>
+        {{/if}}{{/if}}
         {{#if confirmed}}{{#if showMove}}<button type="button" class="{{#if canMove}}gco-primary{{/if}}" data-action="move" {{#if moveHint}}title="{{moveHint}}"{{/if}} {{#unless canMove}}disabled{{/unless}}>Play move</button>{{/if}}{{/if}}
         {{#each buttons}}{{#if visible}}
           <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>

@@ -11,7 +11,7 @@ export function newDraft() {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
     pinned: null, defenseType: "none", defenseScore: null, spellId: "", spellTargetId: "", spellFilter: "",
-    feintSkill: "", posture: ""
+    feintSkill: "", posture: "", readyBow: "", preparations: {}
   };
 }
 
@@ -57,6 +57,10 @@ export class Drafts {
         if (typeof data?.[field] === "string") draft[field] = data[field];
       }
       if (maneuverId(data?.maneuver)) draft.maneuver = data.maneuver;
+      if (typeof data?.readyBow === "string") draft.readyBow = data.readyBow;
+      if (data?.preparations && typeof data.preparations === "object" && !Array.isArray(data.preparations)) {
+        draft.preparations = data.preparations;
+      }
       draft.attackChoices = readAttackChoices(data?.attackChoices, data?.attackOption);
       draft.pinned = readPin(data?.pinned);
       if (Number.isSafeInteger(data?.defenseScore)) draft.defenseScore = data.defenseScore;

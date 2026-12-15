@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.13
+## First turn in dev.14
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -24,6 +24,19 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 - For step-by-step play, uncheck **Execute automatically** and choose **Confirm maneuver**. GCO remembers your choice on confirmation. You can also change **Execute plans automatically** in the module settings. While paused, confirmation only applies the maneuver and sends the summary. Resume and use the action buttons to continue.
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
 - Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and the adjustment GCO sends to the Game Aid. Deduct planned FP manually.
+
+### Grappling ruleset
+
+The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grappling** under **Game Settings → Configure Settings → GURPS Combat Oracle → Grappling ruleset**. The choice applies to the entire world and appears in the planner’s **?** help panel. Grappling rolls and effects remain manual.
+
+### Multi-step plans for bows
+
+1. Select a bow entry for an attack or choose the **Ready** maneuver and pick a bow in **Prep**. The separate **Ready** status by the portrait only shares readiness with the table.
+2. Enable **Fast-Draw**, **Quick Ready**, or both. GCO looks for an unambiguous Fast-Draw (Arrow) or Quick Ready skill on the sheet. For a different table rule, select the appropriate sheet skill and enter a signed modifier. No default penalty is assumed. Each percentage describes that check alone, before the Game Aid adds bucket or tagged effects.
+3. Review **Use plan**. Automatic execution plays queued movement, runs pending checks in order and starts a direct attack if one was planned. The Ready maneuver runs preparation alone. To control each roll, uncheck **Execute automatically** and use the action buttons after confirmation. Game Aid checks can consume bucket entries, so reserve attack-only adjustments for the attack.
+4. A failure or cancellation stops automatic execution. Earlier successes carry forward. Use **Retry** when your table allows it or **Mark complete** for an outcome resolved separately. **Reset progress** clears results and keeps your choices. Editing a check clears its result and later results.
+
+Progress belongs to the combatant and bow entry in the current browser draft. It carries between turns in the encounter. Canceling the attack preserves the checks. A completed GCO attack resets them, including on a miss. For attacks resolved elsewhere, use **Reset progress**. GCO leaves timing, ammunition and other equipment changes to the table.
 
 ### Attack modifiers
 
@@ -39,7 +52,7 @@ The forecast starts with sheet skill and lists the adjustments before the final 
 
 Automatic movement follows only a path you queued. For a direct attack, GCO checks the planned endpoint before moving and checks the actual position again before starting the attack. A blocked or shortened path, a lost target, a changed turn or a pause stops the sequence. Check the message under the action buttons, correct the issue and continue manually. If the live maneuver changed, **Restore maneuver** reapplies the confirmed choice without repeating the whisper, movement or roll.
 
-GCO starts one direct attack per confirmation using the Game Aid’s normal roll settings. Resolve additional attacks and actions such as Feint, casting and defenses separately. If you want to adjust the Modifier Bucket before starting the roll, use step-by-step play.
+GCO starts at most one direct attack per confirmation using the Game Aid’s normal roll settings. Resolve additional attacks and actions such as Feint, casting and defenses separately. If you want to adjust the Modifier Bucket before starting the roll, use step-by-step play.
 
 ## Queued movement
 

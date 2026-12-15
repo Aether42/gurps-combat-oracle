@@ -2,7 +2,7 @@ import { MODULE_ID } from "./state.mjs";
 
 const FLAG = "maneuverInterruption";
 const CONCENTRATION = "concentrationCheck";
-const ROLL_CHECK = Symbol("concentrationCheck");
+export const ROLL_CHECK = Symbol("rollCheck");
 const rolling = new Set();
 const installed = new WeakSet();
 const aimManeuvers = new Set(["aim", "committed_aim", "allout_aim"]);

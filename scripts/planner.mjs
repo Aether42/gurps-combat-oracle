@@ -1,5 +1,6 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { attackModifiers, attackHandoff, performAttack } from "./attack-modifiers.mjs";
+import { preparation, updatePreparation } from "./preparation.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
   maxRapidFireShots, rangePenalty, readAttackChoices, weaponManeuverReason } from "./gurps.mjs";
@@ -12,13 +13,15 @@ import { TargetHighlight } from "./target-highlight.mjs";
 import { GRL_ENABLED, GRL_ID, grlEnabled, lookupRuleTerms, openRulePDF, pdfReference, searchGRL } from "./rules-lookup.mjs";
 import { canAdvanceTurn, advanceTurn, canSetReadiness, isReady, renderTrackerReadiness, setReadiness } from "./readiness.mjs";
 import { defenseActions, maneuverActions, usesTargetPicker } from "./maneuver-actions.mjs";
-import { installManeuverTracking, lostConcentration, maneuverProgress, pendingConcentration, rollConcentrationCheck } from "./maneuver-effects.mjs";
+import { installManeuverTracking, lostConcentration, maneuverProgress, pendingConcentration, rollConcentrationCheck, ROLL_CHECK } from "./maneuver-effects.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const PLANNER_ICON = "fa-solid fa-swords";
 const PLAN_WHISPER = "planWhisper";
 const PLAN_RECIPIENT = "planWhisperRecipient";
 const AUTO_EXECUTE = "autoExecute";
+const GRAPPLING_RULESET = "grapplingRuleset";
+const GRAPPLING_CHOICES = { basic: "Basic Set", martialArts: "Martial Arts", technical: "Technical Grappling" };
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const average = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const yards = new Intl.NumberFormat("en", { style: "unit", unit: "yard", unitDisplay: "long", maximumFractionDigits: 1 });
@@ -65,10 +68,16 @@ function draftMoveAllowance(model) {
   return getMoveAllowance(token.actor, draft.maneuver, currentMove, !effects.reason && effects.extraStep ? "two-steps" : undefined);
 }
 
-function executionOptions(draft) {
+function executionOptions(draft, prep) {
   // A Feint must be resolved by the table before its follow-up attack.
   const autoAttack = maneuverActions(draft.maneuver)[0]?.id === "roll";
-  return { autoAttack, offerAuto: autoAttack || Boolean(draft.route) };
+  return { autoAttack, offerAuto: autoAttack || Boolean(draft.route || prep?.next) };
+}
+
+function bowPlan(model, attack = draftAttack(model)) {
+  const id = model.draft.maneuver;
+  if (id !== "ready" && maneuverActions(id)[0]?.id !== "roll") return null;
+  return preparation(model.token.actor, model.draft, attack);
 }
 
 async function whisperPlan(model) {
@@ -240,6 +249,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       toggleView: TurnPlanner.#toggleView,
       jump: TurnPlanner.#jump,
       suggest: TurnPlanner.#queueSuggestion,
+      prepRoll: TurnPlanner.#rollPreparation,
+      prepOverride: TurnPlanner.#overridePreparation,
       toggleReadiness: TurnPlanner.#toggleReadiness,
       toggleSpells: TurnPlanner.#toggleSpells,
       toggleComparison: TurnPlanner.#toggleComparison,
@@ -449,7 +460,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const block = this.#executionBlock(model);
     const canExecute = !block;
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance, effects);
-    const rollReason = this.#rollReason(model, attack, actual);
+    const prep = bowPlan(model, attack);
+    if (prep?.next) prep.reason = block || this.#prepReason(model, prep.next);
+    const rollReason = prep?.next ? `Complete ${prep.next.label} first.` : this.#rollReason(model, attack, actual);
     const spells = maneuver.id === CONCENTRATE ? getSpells(token.actor) : [];
     const spell = spells.find(entry => entry.id === draft.spellId);
     const filter = pickSpellTarget ? draft.spellFilter || (spell?.healing ? "friendly" : "all") : draft.filter;
@@ -579,16 +592,22 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       : selected.route ? "Suggested approach" : "Now";
     const summary = this.#confirmation === turn && planSummary({ selected, target: targetPicker?.target,
       attack, location, special, attackPlan, options: details?.options });
+    if (summary && prep?.enabled) {
+      summary.unshift(`${prep.bow.label} · ${prep.completed}/${prep.total} checks complete`);
+      for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
+        summary.push(`${step.label} · ${step.skill ? step.skill.label + " " + step.level + " · " + step.chance : "Choose a sheet skill"}`);
+      }
+    }
     const whisper = game.settings.get(MODULE_ID, PLAN_WHISPER);
     const recipient = whisper === "named" ? game.settings.get(MODULE_ID, PLAN_RECIPIENT).trim() || "No recipient set"
       : whisper === "gm" ? "GMs" : null;
     const moveHint = block || selected.queued?.reason || (!draft.route ? "Use Plot path to queue movement." : "");
     const canMove = !moveHint && maneuver.move !== "none";
-    const { autoAttack, offerAuto } = executionOptions(draft);
+    const { autoAttack, offerAuto } = executionOptions(draft, prep);
     const canEndTurn = this.#canEndTurn(model);
     const primary = !canMove && confirmed && buttons.find(button =>
       !button.disabled && button.id !== "damage" && draftActions.some(action => action.id === button.id));
-    if (primary) primary.primary = true;
+    if (primary && !prep?.next) primary.primary = true;
     let status = "";
     if (this.#busy) status = this.#busy;
     else if (maneuver.unavailable) status = "Choose a maneuver available in this world";
@@ -606,6 +625,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     else if (confirmed && attackPlan && effects.reason) executionHint = effects.reason;
     else if (confirmed && canMove) executionHint = "Play the queued move, then check your position.";
     else if (confirmed && selected.queued?.reason) executionHint = selected.queued.reason;
+    else if (confirmed && prep?.next) executionHint = prep.reason || "Complete the next check or record a table result in Prep.";
     else if (confirmed && attackPlan && !draft.route && selected.route && selected.roll && rollReason) {
       executionHint = "Use suggested path or Plot path, then Play move.";
     }
@@ -615,7 +635,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const endHint = !canEndTurn && (this.#busy || (!onTurn ? "Wait for your turn." : game.paused && !game.user.isGM
       ? "Resume the game." : this.#readinessPending.has(key) ? "Saving readiness…" : "Ask the GM to advance initiative."));
     const showMove = maneuver.move !== "none";
-    const navigation = planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan,
+    const navigation = planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan, prep,
       feintSkills, postures, special, showMove: showMove || Boolean(draft.route), moved, invalidOptions: effects.reason });
     const suggestion = suggestedRoute(token.document, grid, selected.route);
     const blockers = confirmed ? [
@@ -625,7 +645,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     ].filter(item => item.reason && item.reason !== executionHint) : [];
     return {
       key, turn, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
-      navigation, helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
+      navigation, prep, helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
+      grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       suggestion: suggestion && JSON.stringify(suggestion),
       current, draftRule, attackRule, locationRule, attackPlan, rules,
       progress: maneuverProgress(combat, token, currentManeuver),
@@ -699,6 +720,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name === "readyBow") this.#update({ readyBow: value });
+      if (name === "prepEnabled" || name === "prepSkill" || name === "prepModifier") this.#editPreparation(event.target);
       if (name === AUTO_EXECUTE) {
         this.#automatic = event.target.checked;
         void this.render();
@@ -932,7 +955,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #confirm(event) {
     const model = this.#selection();
     if (this.#confirmation !== model.turn || !this.#available(model)) return;
-    const { autoAttack, offerAuto } = executionOptions(model.draft);
+    const prep = bowPlan(model);
+    const { autoAttack, offerAuto } = executionOptions(model.draft, prep);
     const automatic = offerAuto && this.#automatic && !game.paused;
     const plannedAttack = autoAttack && draftAttack(model);
     if (offerAuto && this.#automatic !== (game.settings.get(MODULE_ID, AUTO_EXECUTE) !== false)) {
@@ -984,12 +1008,110 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     const reason = recheck();
     if (reason) return ui.notifications?.warn(reason);
+    if (prep?.next) {
+      for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
+        const problem = this.#prepReason(model, step);
+        if (problem) return ui.notifications?.warn(problem);
+      }
+    }
     if (model.draft.route) {
       if (!await this.#move(autoAttack)) return;
       const changed = recheck();
       if (changed) return ui.notifications?.warn(changed);
     }
+    if (prep?.next) {
+      for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
+        const live = this.#selection();
+        const current = bowPlan(live);
+        if (current?.key !== prep.key || current.next?.id !== step.id || current.next.skill?.id !== step.skill?.id) {
+          return ui.notifications?.warn("Preparation changed. Review the remaining checks in Prep.");
+        }
+        if (autoAttack) {
+          const { reason } = this.#weaponCheck(live, false, live.target.distance);
+          if (reason) return ui.notifications?.warn(reason);
+        }
+        if (!await this.#checkPreparation(live, current, event)) return;
+        const changed = recheck();
+        if (changed) return ui.notifications?.warn(changed);
+      }
+    }
     if (autoAttack) await this.#openWeapon(event, false);
+  }
+
+  #editPreparation(input) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
+    const plan = bowPlan(model);
+    const step = plan?.steps.find(item => item.id === input.dataset.step);
+    if (!step) return;
+    const skill = step.skills.find(entry => entry.id === input.value);
+    const patch = input.name === "prepEnabled" ? { enabled: input.checked }
+      : input.name === "prepSkill" ? { skillId: skill?.id, skillName: skill?.label }
+      : { modifier: Number.isSafeInteger(Number(input.value)) ? Number(input.value) : 0 };
+    this.#update(updatePreparation(model.draft, plan, step.id, patch));
+  }
+
+  static #overridePreparation(_event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || this.#busy) return;
+    const plan = bowPlan(model);
+    if (!plan?.enabled) return;
+    const reset = button.dataset.step === "reset";
+    if (!reset && plan.next?.id !== button.dataset.step) return;
+    const id = reset ? plan.steps[0].id : plan.next.id;
+    this.#update(updatePreparation(model.draft, plan, id, { done: !reset }));
+  }
+
+  #prepReason(model, step) {
+    if (!step.skill) return `Choose a sheet skill for ${step.label} or mark it complete in Prep.`;
+    const reason = this.#rollWorkflowReason(model);
+    if (reason) return reason;
+    const system = model.token.actor.system;
+    const entry = foundry.utils.getProperty(system, step.skill.path);
+    if (!entry || GURPS.findSkillSpell?.(system, step.skill.label, true, false) !== entry) {
+      return `Check ${step.label} on the sheet. The selected skill is missing or ambiguous.`;
+    }
+    return "";
+  }
+
+  static async #rollPreparation(event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+    const plan = bowPlan(model);
+    if (plan?.next && plan.next.id === button.dataset.step) await this.#checkPreparation(model, plan, event);
+  }
+
+  async #checkPreparation(model, plan, event) {
+    const step = plan.next;
+    const reason = this.#executionBlock(model) || this.#prepReason(model, step);
+    if (reason) {
+      ui.notifications?.warn(reason);
+      return false;
+    }
+    this.#stopPlot();
+    this.#busy = `Rolling ${step.label}…`;
+    void this.render();
+    try {
+      viewEncounter(model.combat);
+      const completion = { rolled: false };
+      const result = await performAttack(GURPS, {
+        type: "skill-spell", isSkillOnly: true, isSpellOnly: false, name: step.skill.label,
+        mod: step.modifier ? String(step.modifier) : undefined, desc: `GCO · ${step.label}`,
+        blindroll: rollIsBlind(event), [ROLL_CHECK]: completion
+      }, model.token.actor, event);
+      if (result !== true && !completion.rolled) return false;
+      const done = result === true;
+      this.#drafts.update(model.key, updatePreparation(model.draft, plan, step.id, { done, failed: !done }));
+      if (!done) ui.notifications?.warn(`${step.label} failed. Execution stopped. Review Prep before continuing.`);
+      return done;
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Preparation check failed", error);
+      ui.notifications?.warn("Could not complete the preparation check. Review Prep before continuing.");
+      return false;
+    } finally {
+      this.#busy = null;
+      if (this.rendered) void this.render();
+    }
   }
 
   static #queueSuggestion(_event, button) {
@@ -1291,6 +1413,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const model = this.#selection();
     if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
     const { token, target } = model;
+    const prep = !damage && bowPlan(model);
+    if (prep?.next) return ui.notifications?.warn(`Complete ${prep.next.label} first.`);
     const { attack, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
     if (reason) {
       ui.notifications?.warn(reason);
@@ -1308,7 +1432,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       };
       if (!damage) {
         action.itemPath = `@system.${attack.id}`;
-        await performAttack(GURPS, { ...action, ...handoff }, token.actor, event);
+        const previous = GURPS.lastTargetedRolls?.[token.id];
+        const success = await performAttack(GURPS, { ...action, ...handoff }, token.actor, event);
+        const result = GURPS.lastTargetedRolls?.[token.id];
+        const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
+        if (prep?.enabled && (success === true || rolled)) {
+          this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
+        }
       } else await GURPS.performAction(action, token.actor, event, [target.name]);
     } catch (error) {
       console.error("GURPS Combat Oracle | Weapon roll failed", error);
@@ -1355,6 +1485,12 @@ Hooks.once("init", () => {
   });
   if (game.system.id !== "gurps") return;
   game.settings.register(MODULE_ID, GRL_ENABLED, { scope: "user", config: false, type: Boolean, default: true });
+  game.settings.register(MODULE_ID, GRAPPLING_RULESET, {
+    name: "Grappling ruleset", scope: "world", config: true, type: String, restricted: true,
+    choices: GRAPPLING_CHOICES, default: "basic",
+    hint: "Choose the ruleset shown to everyone in planner help. Grappling rolls and effects are still resolved at the table.",
+    onChange: () => planner?.refresh()
+  });
   game.settings.register(MODULE_ID, PLAN_WHISPER, {
     name: "Confirmed plan whisper",
     hint: "Choose who receives the action summary when you confirm a plan.",

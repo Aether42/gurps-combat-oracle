@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ROLL_CHECK } from "../scripts/maneuver-effects.mjs";
 
 // Exercise the registered Foundry actions without a browser or a running world.
 let fixtureId = 0;
@@ -7,6 +8,7 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
   const calls = [], warnings = [];
   let automatic = true, change;
   const hooks = {};
+  const settings = new Map();
   const scene = { grid: { units: "yd" } };
   let planner;
   class ApplicationV2 {
@@ -47,7 +49,7 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
     Hooks: { on(name, fn) { hooks[name] = fn; }, once(name, fn) { hooks[name] = fn; } },
     CONST: { TOKEN_DISPOSITIONS: {} },
     game: { combat, world: {}, user: {}, ready: true, system: { id: "gurps" }, combats: { active: combat },
-      modules: new Map(), settings: { register() {}, get: (_, key) => key === "autoExecute" ? automatic : "off",
+      modules: new Map(), settings: { register(_, key, config) { settings.set(key, config); }, get: (_, key) => key === "autoExecute" ? automatic : "off",
         async set(_, key, value) { assert.equal(key, "autoExecute"); automatic = value; } }, keybindings: { register() {} } },
     canvas: { ready: true, scene, grid: { isGridless: true, measurePath: ([a, b]) => ({ distance: Math.abs(a.x - b.x) }) },
       tokens: { placeables: [guard] } },
@@ -62,10 +64,135 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
   const initial = await planner._prepareContext();
   // Skip PIXI overlays in the render hook.
   planner._onRender({ ...initial, target: null, selected: null }, {});
-  return { action, initial, planner, combat, guard, token, calls, warnings, ready: () => ready,
+  return { action, initial, planner, combat, guard, token, calls, warnings, settings, ready: () => ready,
+    edit: (step, name, value) => change({ target: { name, value, checked: value === true, dataset: { step } } }),
     automatic: () => automatic, toggle: checked => change({ target: { name: "autoExecute", checked } }),
     chooseManeuver: value => change({ target: { name: "maneuver", value } }) };
 }
+
+test("the GM selects one world grappling ruleset for planner help", async () => {
+  const { settings, planner, initial } = await setup();
+  const config = settings.get("grapplingRuleset");
+  assert.equal(config.scope, "world");
+  assert.ok(config.config && config.restricted);
+  assert.equal(config.choices[config.default], "Basic Set");
+  assert.equal(initial.grapplingRuleset, "Basic Set");
+  assert.deepEqual(Object.values(config.choices), ["Basic Set", "Martial Arts", "Technical Grappling"]);
+  const get = game.settings.get;
+  for (const [id, label] of Object.entries(config.choices)) {
+    game.settings.get = (scope, key) => key === "grapplingRuleset" ? id : get(scope, key);
+    assert.equal((await planner._prepareContext()).grapplingRuleset, label);
+  }
+});
+
+async function setupBow(results = []) {
+  const world = await setup({ targetId: "guard", attackId: "ranged.b" });
+  const { token, calls, edit } = world;
+  token.id = "pc-token";
+  const system = token.actor.system;
+  system.ranged = { b: { name: "Longbow", range: "100", damage: "1d", level: 15 } };
+  system.skills = { f: { name: "Fast-Draw (Arrow)", level: 14 }, q: { name: "Quick Ready", level: 13 } };
+  foundry.utils.getProperty = (obj, path) => path.split(".").reduce((data, key) => data?.[key], obj);
+  GURPS.findAttack = () => system.ranged.b;
+  GURPS.findSkillSpell = (_, label) => Object.values(system.skills).find(item => item.name === label);
+  GURPS.rangeObject = { ranges: [{ max: 100, penalty: 0 }] };
+  GURPS.performAction = action => {
+    if (action.type === "attack") {
+      calls.push("attack");
+      return true;
+    }
+    calls.push(action.name);
+    const result = results.shift();
+    if (result === "cancel") return false;
+    action[ROLL_CHECK].rolled = true;
+    return typeof result === "function" ? result() : result;
+  };
+  edit("draw", "prepEnabled", true);
+  edit("quick", "prepEnabled", true);
+  return world;
+}
+
+test("bow checks run in order once, then the next plan needs a fresh sequence", async () => {
+  const { action, planner, calls, edit } = await setupBow([true, true]);
+  edit("quick", "prepModifier", "-2");
+  action("use");
+  const review = await planner._prepareContext();
+  assert.equal(review.prep.steps[1].level, 11);
+  assert.match(review.summary.join(" "), /Quick Ready 11/);
+  await Promise.all([action("confirm"), action("confirm")]);
+  assert.deepEqual(calls, ["Fast-Draw (Arrow)", "Quick Ready", "target", "attack"]);
+  assert.equal((await planner._prepareContext()).prep.completed, 0);
+});
+
+for (const outcome of [false, "cancel"]) {
+  test(`pending bow check after ${outcome === false ? "failure" : "cancellation"} preserves the prior success`, async () => {
+    const { action, planner, calls } = await setupBow([true, outcome, true]);
+    action("use");
+    await action("confirm");
+    const { prep } = await planner._prepareContext();
+    assert.equal(prep.completed, 1);
+    assert.equal(prep.next.failed, outcome === false);
+    await action("roll", { dataset: { action: "roll" } });
+    assert.deepEqual(calls, ["Fast-Draw (Arrow)", "Quick Ready"]);
+    await action("prepRoll", { dataset: { step: "quick" } });
+    assert.equal((await planner._prepareContext()).prep.completed, 2);
+    await action("roll", { dataset: { action: "roll" } });
+    assert.deepEqual(calls.slice(2), ["Quick Ready", "target", "attack"]);
+  });
+}
+
+test("manual preparation on Ready carries to the next turn and permits table overrides", async () => {
+  const { planner, action, combat, chooseManeuver, toggle, calls } = await setupBow([true]);
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, ready: {} }) };
+  chooseManeuver("ready");
+  action("use");
+  toggle(false);
+  await action("confirm");
+  await action("prepRoll", { dataset: { step: "draw" } });
+  combat.round++;
+  chooseManeuver("attack");
+  assert.equal((await planner._prepareContext()).prep.next.id, "quick");
+  action("prepOverride", { dataset: { step: "quick" } });
+  assert.equal((await planner._prepareContext()).prep.completed, 2);
+  action("prepOverride", { dataset: { step: "reset" } });
+  assert.equal((await planner._prepareContext()).prep.completed, 0);
+  assert.deepEqual(calls, ["ready", "Fast-Draw (Arrow)"]);
+});
+
+test("a turn change during a bow check stops the chain", async () => {
+  const { action, calls, combat } = await setupBow([() => { combat.nextTurn(); return true; }]);
+  action("use");
+  await action("confirm");
+  assert.deepEqual(calls, ["Fast-Draw (Arrow)"]);
+});
+
+test("a canceled attack preserves both checks and a completed miss resets progress", async () => {
+  const { action, planner, token } = await setupBow([true, true]);
+  const perform = GURPS.performAction;
+  GURPS.performAction = data => data.type === "attack" ? false : perform(data);
+  action("use");
+  await action("confirm");
+  assert.equal((await planner._prepareContext()).prep.completed, 2);
+  GURPS.performAction = () => {
+    GURPS.lastTargetedRolls = { [token.id]: { thing: "Longbow", fromUser: game.user.id } };
+    return false;
+  };
+  await action("roll", { dataset: { action: "roll" } });
+  assert.equal((await planner._prepareContext()).prep.completed, 0);
+});
+
+test("a missing Quick Ready skill stops automatic checks until explicitly mapped", async () => {
+  const { action, planner, token, calls, edit } = await setupBow([true, true]);
+  token.actor.system.skills.q.name = "Bow";
+  action("use");
+  await action("confirm");
+  assert.deepEqual(calls, []);
+  edit("quick", "prepSkill", "skills.q");
+  await action("prepRoll", { dataset: { step: "draw" } });
+  await action("prepRoll", { dataset: { step: "quick" } });
+  assert.deepEqual(calls, ["Fast-Draw (Arrow)", "Bow"]);
+  assert.equal((await planner._prepareContext()).prep.completed, 2);
+});
 
 test("the same maneuver menu updates the forecast in both views without changing the live actor", async () => {
   const { planner, action, chooseManeuver, calls } = await setup({ targetId: "guard" });

@@ -1,7 +1,7 @@
 import { ATTACK_OPTIONS } from "./gurps.mjs";
 
 export function planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan,
-  feintSkills, postures, special, showMove, moved, invalidOptions }) {
+  feintSkills, postures, special, showMove, moved, invalidOptions, prep }) {
   const steps = [];
   let next;
   function add(id, label, complete, hint, help) {
@@ -20,6 +20,7 @@ export function planNavigation({ selected, targetPlan, target, attackPlan, attac
     add("attack", "Attack", attack && location && !invalidOptions, hint, "Choose a sheet attack and hit location.");
     if (!next && invalidOptions) next = { id: "options", hint: "Review attack options" };
   }
+  if (prep) add("prep", "Prep", prep.enabled && !prep.next, prep.next && "Review preparation", "Choose optional checks and track progress.");
   return { steps, next };
 }
 

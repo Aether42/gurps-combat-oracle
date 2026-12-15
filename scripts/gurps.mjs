@@ -227,6 +227,7 @@ export function getAttacks(actor) {
         originalName: entry.originalName,
         mode: entry.mode,
         rof: entry.rof,
+        skill: entry.skill,
         modifierTags: entry.modifierTags,
         label: entry.mode ? `${entry.name} (${entry.mode})` : entry.name,
         kind,
@@ -275,13 +276,15 @@ export function getSpells(actor) {
   return spells.sort((first, second) => first.label.localeCompare(second.label));
 }
 
-export function getFeintSkills(actor) {
+export function getSheetSkills(actor) {
   return [...sheetEntries(actor?.system?.skills, "skills")].flatMap(([path, entry]) => {
     const name = spellText(entry.name);
     const level = number(entry.level) ?? number(entry.import);
-    return name && level > 0 ? [{ id: path, path, label: name, level }] : [];
+    return name && level > 0 ? [{ id: path, path, label: name, originalName: entry.originalName, level }] : [];
   }).sort((first, second) => first.label.localeCompare(second.label));
 }
+
+export const getFeintSkills = getSheetSkills;
 
 export function getPostures(gurps = globalThis.GURPS) {
   const entries = Object.entries(gurps?.StatusEffect?.getAllPostures?.() ?? {});
