@@ -299,6 +299,12 @@ export function getPostures(gurps = globalThis.GURPS) {
     .map(([id, entry]) => ({ id, label: game.i18n.localize(entry.name) }));
 }
 
+export function hasCondition(actor, id) {
+  return !!(actor.statuses?.has(id) || actor.system.conditions?.posture === id
+    || Array.from(actor.effects ?? []).some(effect => !effect.disabled && !effect.isSuppressed
+      && effect.active !== false && effect.statuses?.has(id)));
+}
+
 export function getHitLocations(actor) {
   const bodyPlan = actor?._hitLocationRolls ?? {};
   const recorded = Object.values(actor?.system?.hitlocations ?? {});

@@ -3050,3 +3050,171 @@ test("an existing native Feint modifier is counted once when the defense request
   assert.equal(dodge.modifier, -1);
   assert.match(dodge.breakdown, /native Feint/);
 });
+
+async function wonThrow(kind, rules = "technical") {
+  const w = await setupContest("quick", kind);
+  w.rules = rules;
+  w.pc.flags.grapple_foe = { round: 1, points: 4, lock: true };
+  await w.contest();
+  const pending = await w.select(true);
+  await w.contest("reply", pending.id, "10");
+  w.decide = (row, op, score) => w.contest(op, row.id, score, row.key);
+  return w;
+}
+
+test("throw and takedown decisions belong to each participant across all grappling rulesets", async () => {
+  for (const rules of ["basic", "martialArts", "technical"]) {
+    const w = await wonThrow("throw", rules);
+    const actor = w.guard.actor;
+    let calls = 0;
+    actor.replacePosture = async id => { actor.system.conditions.posture = id; calls++; };
+    const fall = await w.select(true);
+    assert.equal(fall.canFall, true);
+    assert.ok(fall.guidance.includes({ basic: "Basic Set", martialArts: "Martial Arts", technical: "Technical Grappling" }[rules]));
+    await w.decide(fall, "release");
+    assert.ok(w.pc.flags.grapple_foe);
+    await w.decide(fall, "fall");
+    assert.equal(actor.system.conditions.posture, "prone");
+    actor.system.conditions.posture = "standing";
+    await w.decide(fall, "fall");
+    assert.equal(calls, 1);
+    const holder = await w.select(false);
+    assert.equal(holder.technical, rules === "technical");
+    if (!holder.technical) await w.decide(holder, "reduce", "1");
+    assert.equal(w.pc.flags.grapple_foe.points, 4);
+    await w.decide(holder, "release");
+    assert.equal(w.pc.flags.grapple_foe, undefined);
+    assert.equal((await w.select(false)).recorded, "Released hold");
+  }
+});
+
+test("CP spending rechecks the hold and preserves locks, with no duplicate or excess spending", async () => {
+  const w = await wonThrow("takedown");
+  const row = await w.select(false);
+  await w.decide(row, "reduce", "5");
+  assert.equal(w.pc.flags.grapple_foe.points, 4);
+  await w.decide(row, "reduce", "3");
+  await w.decide(row, "reduce", "3");
+  assert.equal(w.pc.flags.grapple_foe.points, 1);
+  assert.ok(w.pc.flags.grapple_foe.lock);
+  assert.ok((await w.select(true)).review);
+  const stale = await wonThrow("takedown");
+  const before = await stale.select(false);
+  stale.pc.flags.grapple_foe.points++;
+  await stale.decide(before, "release");
+  assert.equal(stale.pc.flags.grapple_foe.points, 5);
+  assert.ok((await stale.select(false)).changed);
+});
+
+test("existing posture, revised rulings and GM corrections invalidate previous decisions", async () => {
+  const w = await wonThrow("takedown");
+  const actor = w.guard.actor;
+  actor.replacePosture = assert.fail;
+  const old = await w.select(true);
+  actor.system.conditions.posture = "prone";
+  await w.decide(old, "fall");
+  const current = await w.select(true);
+  assert.equal(current.canFall, false);
+  w.pc.flags.contest.revision = "other";
+  await w.decide(current, "keep");
+  const updated = await w.select(true);
+  assert.ok(updated.review);
+  await w.decide(updated, "keep");
+  const saved = await w.select(true);
+  assert.equal(saved.recorded, "Kept prone");
+  await w.decide(saved, "reopen");
+  assert.ok((await w.select(true)).recorded);
+  game.user.isGM = true;
+  await w.decide(await w.select(true), "reopen");
+  assert.ok((await w.select(true)).review);
+  assert.equal(actor.system.conditions.posture, "prone");
+});
+
+test("pending losses share capped shock once and preserve each major wound check", async () => {
+  const { resolveInjury, injuryView } = await import("../scripts/injury.mjs");
+  const w = await injured();
+  w.hp(8);
+  w.hp(7);
+  assert.equal((await w.view()).shock, 3);
+  w.hp(1);
+  assert.equal((await w.view()).shock, 4);
+  const queue = [];
+  const actions = { fromToken: async () => ({ getNextTurnEffects: () => [], addToNextTurn: list => queue.push(...list) }) };
+  const add = () => resolveInjury(w.model, "shock", null, {}, actions, () => injuryView(w.model));
+  await add();
+  await add();
+  assert.deepEqual(queue, ["shock4"]);
+  assert.ok((await w.view()).hit.handled);
+  await w.choose("dismiss");
+  assert.equal((await w.view()).check, "knockdown");
+  assert.equal((await w.view()).canQueue, false);
+});
+
+test("GM shock waiver and sheet locations leave HP unchanged and preserve separate checks", async () => {
+  const w = await injured();
+  w.hp(3);
+  w.actor.system.hitlocations = { head: { where: "Skull" } };
+  w.action("jump", { dataset: { id: "injury", view: "advanced" } });
+  const edit = async (operation, value) => w.action("injury", { dataset: { operation, key: (await w.view()).key },
+    closest: () => ({ querySelector: () => ({ value }) }) });
+  await edit("location", "Skull");
+  assert.match((await w.view()).locationHint, /knockdown/);
+  await edit("adjust", "0");
+  assert.ok((await w.view()).canQueue);
+  game.user.isGM = true;
+  await edit("adjust", "0");
+  assert.equal((await w.view()).canQueue, false);
+  assert.equal((await w.view()).check, "knockdown");
+  assert.equal(w.actor.system.HP.value, 3);
+});
+
+test("native conditions suppress duplicate writes and disabled effects do not block reviews", async () => {
+  const w = await injured();
+  w.hp(0);
+  w.actor.effects = [{ statuses: new Set(["stun", "shock2"]) }, { statuses: new Set(["unconscious"]), disabled: true }];
+  w.actor.system.conditions.posture = "prone";
+  const view = await w.view();
+  assert.equal(view.shockStatus, 2);
+  assert.equal(view.canQueue, false);
+  assert.equal(view.check, "knockdown");
+  assert.match(view.reminder, /consciousness/);
+  w.roll(-1);
+  await w.choose("roll");
+  await w.choose("apply");
+  assert.deepEqual(w.effects, []);
+});
+
+test("Advanced can dismiss a later HP correction before shock and cannot reuse the old group", async () => {
+  const w = await injured();
+  w.hp(9);
+  w.hp(6);
+  w.action("jump", { dataset: { id: "injury", view: "advanced" } });
+  const view = await w.view();
+  const dismiss = hit => w.action("injury", { dataset: { operation: "correction", key: view.key, hit } });
+  await dismiss(view.pending[1].eventId);
+  await dismiss(view.id);
+  assert.equal((await w.view()).shock, 1);
+  assert.equal(w.actor.system.HP.value, 6);
+  w.combat.getFlag = () => ({ branch: "rewound" });
+  assert.equal((await w.view()).canQueue, false);
+});
+
+test("GM shock override respects native entries and accepts only one total within bounds", async () => {
+  const { resolveInjury, injuryView } = await import("../scripts/injury.mjs");
+  const w = await injured();
+  game.user.isGM = true;
+  w.hp(9);
+  w.hp(8);
+  const queued = [];
+  const actions = { fromToken: async () => ({ getNextTurnEffects: () => [], addToNextTurn: list => queued.push(...list) }) };
+  const adjust = value => resolveInjury(w.model, "adjust", null, {}, actions, () => injuryView(w.model, true), value);
+  await adjust("5");
+  w.actor.statuses.add("shock1");
+  await adjust("3");
+  assert.deepEqual(queued, []);
+  w.actor.statuses.clear();
+  await adjust("3");
+  await adjust("3");
+  assert.deepEqual(queued, ["shock3"]);
+  assert.equal(w.actor.system.HP.value, 8);
+});

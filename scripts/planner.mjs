@@ -1521,11 +1521,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const view = injuryView(live, this.#advanced);
       if (view?.key === key) return view;
     };
-    const input = button.closest?.(".gco-injury")?.querySelector("[name=injuryModifier]");
+    const section = button.closest?.(".gco-injury");
+    const input = section?.querySelector("[name=injuryModifier]");
+    const value = operation === "correction" ? button.dataset.hit
+      : section?.querySelector(operation === "location" ? "[name=injuryLocation]" : "[name=injuryShock]")?.value;
     if (operation === "roll" && input && !input.reportValidity()) return;
     this.#busy = "Reviewing injury…";
     try {
-      await resolveInjury(model, operation, input?.value, event, nativeTokenActions, fresh);
+      await resolveInjury(model, operation, input?.value, event, nativeTokenActions, fresh, value);
     } catch (error) {
       console.warn("GURPS Combat Oracle | Injury review", error);
       ui.notifications.warn("Check chat and current conditions before retrying injury review.");
@@ -1811,7 +1814,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (rolling && privateRoll(event)) {
       return ui.notifications.warn("Contests require public rolls. Use a solo check for private rolls.");
     }
-    const score = ["reply", "points", "feint"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
+    const score = ["reply", "points", "feint", "reduce"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
     if (operation === "points" && (!Number.isSafeInteger(score) || score < 1 || score > Number(button.dataset.limit))) {
       return ui.notifications.warn("Enter a positive whole CP change within the available points.");
     }

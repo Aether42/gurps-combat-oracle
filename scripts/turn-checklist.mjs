@@ -47,6 +47,7 @@ export function turnChecklist(model, facts, handled = new Set()) {
     if (row?.pending) add("defense", row.status, row.name, row.id);
   }
   for (const row of contests) {
+    if (row.review) add("contests", row.label, row.review, row.key);
     if (row.result === "pending" || row.repeat) add("contests", row.label, row.verdict, row.id);
   }
   if (damage) add("execute", "Resolve damage", damage.hit.step.label, damage.hit.id);

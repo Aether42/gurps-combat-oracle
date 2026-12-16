@@ -1,7 +1,7 @@
 import { branch } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
-import { GRAPPLE_ACTIONS, isGrappling } from "./grappling.mjs";
-import { getFeintSkills } from "./gurps.mjs";
+import { GRAPPLE_ACTIONS, GRAPPLING_CHOICES, isGrappling } from "./grappling.mjs";
+import { getFeintSkills, hasCondition } from "./gurps.mjs";
 import { changeHold, grappleState } from "./grapple-state.mjs";
 
 export const MODES = [{ id: "", label: "Solo · Game Aid" },
@@ -103,6 +103,59 @@ function holdResult(model, other, incoming, request) {
   return { hold, effect, effectLabel, cp, showEffect: effect !== "start" || !existing, existing: Boolean(existing) };
 }
 
+// Posture belongs to the opponent. The initiator can only edit their own hold.
+function consequences(model, row, other, request, action, result) {
+  if (!["throw", "takedown"].includes(action.id)) return {};
+  const { incoming, source, id } = row;
+  const flag = "outcome_" + source.id;
+  const saved = model.combatant.getFlag?.(MODULE_ID, flag);
+  const done = saved?.id === id;
+  const { ruleset, revision } = request;
+  const actor = model.token.actor;
+  const posture = actor.system.conditions?.posture || "standing";
+  const prone = hasCondition(actor, "prone");
+  const grip = grappleState(model, game.user.isGM).rows.find(item => item.incoming === incoming && item.targetId === other.id);
+  const key = JSON.stringify([id, revision, incoming, posture, prone, saved?.version, grip?.revision]);
+  if (done) return { recorded: saved.label, correction: game.user.isGM && result === "first", key, flag };
+  if (result !== "first") return {};
+  if (ruleset !== game.settings.get(MODULE_ID, "grapplingRuleset") || request.branch !== branch(model.combat))
+    return { changed: true };
+  const confirmedHold = incoming && source.getFlag?.(MODULE_ID, flag)?.id === id;
+  if (!confirmedHold && (grip?.revision ?? "") !== request.holdRevision) return { changed: true };
+  const guidance = GRAPPLING_CHOICES[ruleset] + " · " + (ruleset === "technical"
+    ? "Agree on CP spent before confirming the hold." : "Review " + action[ruleset] + " with the GM.");
+  if (incoming) return { key, flag, guidance, review: "Review posture", posture, prone,
+    canFall: !prone && typeof actor.replacePosture === "function" };
+  if (!grip?.editable) return { guidance };
+  return { key, flag, guidance, review: "Review hold", grip, technical: ruleset === "technical" };
+}
+
+async function recordOutcome(model, row, operation, score) {
+  const { combatant, token } = model;
+  if (!game.user.isGM && (!combatant.isOwner || !token.actor.isOwner)) return false;
+  if (operation === "reopen" && row.correction) {
+    return save(combatant, row.flag, { id: "", version: foundry.utils.randomID() });
+  }
+  if (!row.review) return false;
+  let label;
+  if (row.incoming) {
+    if (operation === "fall" && row.canFall) {
+      await token.actor.replacePosture("prone");
+      if (!hasCondition(token.actor, "prone")) return false;
+      label = "Set prone";
+    } else if (operation === "keep") label = "Kept " + (row.prone ? "prone" : row.posture);
+  } else if (operation === "keep") label = "Kept hold";
+  else if (operation === "release" || operation === "reduce") {
+    const release = operation === "release";
+    if (!release && (!row.technical || !Number.isSafeInteger(score) || score < 1 || score > row.grip.points)) return false;
+    const changed = await changeHold({ ...model, target: row.other }, game.user, row.technical,
+      { id: row.grip.id, revision: row.grip.revision, operation: release ? "release" : "set" }, row.grip.points - score);
+    if (!changed) return false;
+    label = release ? "Released hold" : "Reduced CP by " + score;
+  }
+  return !!label && save(combatant, row.flag, { id: row.id, label, version: foundry.utils.randomID() });
+}
+
 // Each participant writes only their own combatant. A fresh request ID
 // invalidates old replies, including those from an earlier Regular attempt.
 export function contestRows(model, sources = model.combat.combatants.contents) {
@@ -144,7 +197,8 @@ export function contestRows(model, sources = model.combat.combatants.contents) {
       followUp: feint && !confirmed
         ? "Agree on the defense penalty with the GM. Apply it manually unless confirmed here."
         : result === "first" && ["throw", "takedown"].includes(action.id)
-          ? "Resolve the outcome at the table. GCO leaves posture and holds unchanged." : "",
+          ? "Confirm posture and holds separately on each participant before closing." : "",
+      ...consequences(model, row, other, request, action, result),
       canReply: incoming && result === "pending", repeat: !incoming && result === "repeat",
       hold: null, ...effect, gm: game.user.isGM });
   }
@@ -186,6 +240,7 @@ export async function contestAction(liveModel, { id, operation, revision }, scor
     return !read(source);
   }
   if (row.unavailable) return false;
+  if (row.key && revision === row.key) return recordOutcome(model, row, operation, score);
   if (operation === "feint") {
     if (!row.canConfirmFeint || row.revision !== revision || !Number.isSafeInteger(score) || score <= 0) return false;
     const { round, until, branch } = read(source);

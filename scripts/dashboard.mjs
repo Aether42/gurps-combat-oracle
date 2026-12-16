@@ -76,6 +76,7 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
     }
     for (const contest of contestRows(model, index?.contests.get(doc.id))) {
       if (contest.canReply) alerts.push("Contest response");
+      if (contest.review) alerts.push(contest.review);
       if (contest.incoming) continue;
       if (contest.unavailable || contest.result === "pending" || contest.repeat) alerts.push(contest.verdict || "Contest unavailable");
       const rule = (label, op) => button(label, "contest", op, contest.id, contest.result, contest.override);

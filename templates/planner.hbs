@@ -8,6 +8,10 @@
   <button type="button" data-action="savedPlan" data-operation="{{op}}" data-id="{{planId}}" data-turn="{{@root.turn}}" {{#if primary}}class="gco-primary"{{/if}}>{{text}}</button>
 {{/inline}}
 
+{{#*inline "outcomeButton"}}
+  <button type="button" data-action="contest" data-operation="{{op}}" data-id="{{id}}" data-revision="{{key}}" {{#if primary}}class="gco-primary"{{/if}}>{{text}}</button>
+{{/inline}}
+
 {{#*inline "injuryButton"}}
   <button type="button" data-action="injury" data-operation="{{op}}" data-key="{{key}}" {{#if primary}}class="gco-primary"{{/if}} {{#unless enabled}}disabled{{/unless}}>{{text}}</button>
 {{/inline}}
@@ -165,14 +169,41 @@
       <section class="gco-prep gco-injury" data-section="injury" tabindex="-1" aria-label="Injury review" data-key="{{key}}">
         <div class="gco-queue-row"><h3>{{title}}</h3><strong>{{hp}} / {{max}} HP</strong></div>
         {{#if hit}}
-          <div>{{loss}} HP lost{{#if hit.shock}} · Shock −{{hit.shock}}{{/if}}{{#if more}} · {{more}} more pending{{/if}}</div>
+          <div>{{loss}} HP lost{{#if hit.location}} · {{hit.location}}{{/if}}{{#if more}} · {{more}} more pending{{/if}}</div>
+          {{#if locationHint}}<small>{{locationHint}}</small>{{/if}}
+          {{#if hit.handled}}<small>Shock reviewed.</small>
+          {{else if canQueue}}<small>Shock −{{shock}}{{#if combined}} across {{group.length}} pending hits{{/if}}</small>{{/if}}
+          {{#if reminder}}<small>{{reminder}}</small>{{/if}}
+          {{#if stunned}}<small>Physical stun already active.</small>{{/if}}
+          {{#if prone}}<small>Already prone.</small>{{/if}}
           {{#if shockStatus}}<small>Game Aid shock −{{shockStatus}} active or queued. Review any difference there.</small>{{/if}}
         {{/if}}
         {{#if danger}}<small class="gco-missing">Check survival with the GM first.</small>{{/if}}
         <small>{{hint}}</small>
         {{#if advanced}}
           <small class="gco-muted">{{setting}} · Basic Set pp. 419–420, 423</small>
-          {{#if hit}}<small>{{hit.before}} → {{hit.after}} HP · Major if over {{threshold}} in one hit. Shock per {{divisor}} lost, up to −4. Check for combined hits and exceptions.</small>{{/if}}
+          {{#if hit}}
+            <small>{{hit.before}} → {{hit.after}} HP · Major if over {{threshold}} in one hit. Shock per {{divisor}} lost per hit, combined up to −4.</small>
+            {{#if more}}<details><summary>Pending injuries</summary>
+              {{#each pending}}
+                <div class="gco-action-row">
+                  <span>Round {{round}} · {{before}} → {{after}} HP · {{location}} {{#if handled}}Shock reviewed{{else}}Shock −{{shock}}{{/if}}</span>
+                  <button type="button" data-action="injury" data-operation="correction" data-hit="{{eventId}}" data-key="{{../key}}" {{#unless ../enabled}}disabled{{/unless}}>Dismiss this hit</button>
+                </div>
+              {{/each}}
+            </details>{{/if}}
+            <div class="gco-action-row">
+              <label>Location <select name="injuryLocation"><option value="">Unknown</option>{{#each locations}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{id}}</option>{{/each}}</select></label>
+              {{> injuryButton op="location" text="Save location"}}
+            </div>
+            {{#if adjust}}
+              <div class="gco-action-row">
+                <label>GM shock total <input name="injuryShock" type="number" min="0" max="4" step="1" value="{{shock}}"></label>
+                {{> injuryButton op="adjust" text="Confirm total"}}
+              </div>
+              <small>Enter 0 to waive shock for this group. Dismiss corrections before queuing.</small>
+            {{/if}}
+          {{/if}}
           {{#if low}}<small>Consciousness −1 per full multiple of HP below zero.</small>{{/if}}
           <small>{{#each references}}{{#unless @first}} · {{/unless}}{{> gcoTerm}}{{/each}}</small>
           {{#if canCheck}}
@@ -306,6 +337,38 @@
               <strong role="status">{{verdict}}{{#if override}} · GM ruling{{/if}}</strong>
               {{#if followUp}}<small class="gco-muted">{{followUp}}</small>{{/if}}
               {{#if ../contestEditing}}
+                {{#if recorded}}
+                  <small>{{recorded}} · A new ruling leaves earlier changes in place.</small>
+                  {{#if correction}}<details><summary>GM correction</summary>
+                    <small>Correct posture on the sheet or CP in active holds. Reopening only resets this decision.</small>
+                    {{> outcomeButton op="reopen" text="Reopen decision"}}
+                  </details>{{/if}}
+                {{/if}}
+                {{#if guidance}}<small>{{guidance}}</small>{{/if}}
+                {{#if review}}
+                  {{#unless ../advanced}}<small>Open Advanced for other outcomes.</small>{{/unless}}
+                  {{#if incoming}}
+                    {{#if canFall}}
+                      {{> outcomeButton op="fall" text="Confirm prone" primary=true}}
+                      {{#if ../advanced}}{{> outcomeButton op="keep" text="Keep current posture"}}{{/if}}
+                    {{else}}
+                      <small>{{#if prone}}Already prone.{{else}}Check posture on the sheet.{{/if}}</small>
+                      {{> outcomeButton op="keep" text="Confirm current posture" primary=true}}
+                    {{/if}}
+                  {{else}}
+                    <small>Holding {{other.name}}{{#if technical}} · {{grip.points}} CP{{/if}}{{#if grip.pin}} · Pinned{{/if}}{{#if grip.lock}} · Locked{{/if}}</small>
+                    {{> outcomeButton op="keep" text="Keep hold" primary=true}}
+                    {{#if ../advanced}}
+                      {{#if technical}}{{#if grip.points}}
+                        <div class="gco-points">
+                          <label>CP spent <input type="number" min="1" max="{{grip.points}}" step="1" required></label>
+                          {{> outcomeButton op="reduce" text="Reduce CP"}}
+                        </div>
+                      {{/if}}{{/if}}
+                      {{> outcomeButton op="release" text="Release hold"}}
+                    {{/if}}
+                  {{/if}}
+                {{/if}}
                 {{#if canConfirmFeint}}
                   <div class="gco-points">
                     <label>Penalty <input type="number" min="1" step="1" aria-label="Agreed Feint penalty, positive amount"></label>
@@ -321,7 +384,7 @@
                   </div>
                 {{/if}}
                 {{#if repeat}}<button type="button" data-action="contest" data-operation="repeat" data-id="{{id}}">Roll next attempt</button>{{/if}}
-                {{#if changed}}<small class="gco-missing">Hold or ruleset changed. Review the result manually.</small>{{/if}}
+                {{#if changed}}<small class="gco-missing">Hold, ruleset or initiative changed. Review the result manually.</small>{{/if}}
                 {{#if hold}}
                   {{#if cp}}
                     <small>{{other.name}} · {{hold.points}} CP now. Enter the agreed change.</small>

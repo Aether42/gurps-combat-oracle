@@ -1,8 +1,8 @@
-# GCO rules coverage · dev.35
+# GCO rules coverage · dev.36
 
 This audit follows a player from drafting a turn to resolving the result. It covers the workflows exposed by GCO and the gaps reported during play. It measures implementation against the [module guide](../README.md) and repository tests. It does not certify every GURPS rule, supplement or Game Aid configuration.
 
-**Dev.35 connects two previously separate workflows.** An agreed Feint adjustment can carry into the next shared defense. A Wait reaction can request defense and continue to damage without taking initiative. The next priorities are grappling consequences and injury exceptions.
+**Dev.36 adds guided reviews after shared throws and takedowns and combines pending shock estimates.** Next priorities are native modifier comparisons and resisted spells.
 
 ## Reading the inventory
 
@@ -12,7 +12,7 @@ Of 39 workflows, 23 are implemented, 8 are partial, 1 is missing, 4 belong to th
 
 ### Planning and initiative
 
-| Workflow | Status | What happens in dev.35 |
+| Workflow | Status | What happens in dev.36 |
 |---|---|---|
 | Maneuver selection and confirmation | Implemented | Reads the active registry, applies the chosen maneuver and checks the reported result. Custom entries can lack dedicated actions. |
 | Private drafts, favorites and repeat | Implemented | Restores inputs and checks target availability. Saved plans do not replay completed rolls. |
@@ -31,7 +31,7 @@ Evidence • [Planner](../scripts/planner.mjs) · [Queue](../scripts/action-queu
 
 ### Attacks, defenses and resources
 
-| Workflow | Status | What happens in dev.35 |
+| Workflow | Status | What happens in dev.36 |
 |---|---|---|
 | Forecast and modifier handoff | Implemented | Combines sheet values, location, movement, range, choices and bucket entries. A matching tagged line counts once, and item paths match exactly. |
 | Native modifier recognition | Partial | Known labels suppress overlapping planned adjustments. Translated, custom and private modifiers still need comparison with the native dialog. **37A** |
@@ -49,24 +49,24 @@ Evidence • [Option registry](../scripts/gurps.mjs) · [Modifiers](../scripts/a
 
 ### Contests, grappling and injury
 
-| Workflow | Status | What happens in dev.35 |
+| Workflow | Status | What happens in dev.36 |
 |---|---|---|
 | Shared contests | Implemented | Quick and Regular modes support responses, retries, ties and GM rulings. Private roll settings are rechecked before publishing dice results. |
 | Feint to defense | Implemented | Confirm a table-approved penalty for one opponent and one shared follow-up. The initiator can clear it or let it expire. |
 | Grappling ruleset selection | Implemented | Basic Set, Martial Arts and Technical Grappling change guidance, references and available tracking controls. |
 | Hold, pin, arm lock and release | Implemented | Owners can confirm eligible record changes against the original hold revision. Shared records survive turns. |
-| Control points and penalties | Partial | Tracks agreed changes and optional penalties. The table determines the award and confirms applicability. **36A** |
-| Judo Throw and Takedown | Partial | Offers checks and contests. A winning result reminds the table to resolve consequences. Posture and holds remain unchanged. **36A** |
+| Control points and penalties | Partial | Tracks agreed changes and optional penalties. The table determines the award and confirms applicability. |
+| Judo Throw and Takedown | Partial | After an initiator win, the opponent reviews posture and the holder confirms retention, release or agreed CP spending. Solo and exceptional outcomes remain manual. |
 | Injury capture and stun | Implemented | HP losses create reviews in assisted and automatic modes. GCO can record results and apply or clear supported conditions. |
-| Shock and exceptional wounds | Partial | Offers a shock estimate and checks native entries. Combined losses, special locations and trait exceptions need review. **36B** |
-| Consciousness and recovery | Partial | Prompts for consciousness and physical stun recovery. Waking requires a table decision and clearing the reminder. **36B** |
+| Shock and exceptional wounds | Partial | Combines eligible pending estimates, detects native entries and supports GM overrides. Sheet locations prompt review. Trait exceptions and later changes to queued shock remain manual. |
+| Consciousness and recovery | Partial | Prompts for consciousness and physical stun recovery. Native unconsciousness takes precedence over the local recovery reminder. The GM decides when to wake. |
 | Survival and exceptional rulings | Intentionally manual | The GM adjudicates severe outcomes and exceptions. Advancing initiative does not decide these outcomes. |
 
 Evidence • [Contests](../scripts/contests.mjs) · [Holds](../scripts/grapple-state.mjs) · [Injury](../scripts/injury.mjs) · [Checklist](../scripts/turn-checklist.mjs) · [Grappling tests](../test/grappling.test.mjs) · [Dashboard tests](../test/dashboard.test.mjs) · [Turn flow tests](../test/turn-flow.test.mjs)
 
 ### Spells and reference material
 
-| Workflow | Status | What happens in dev.35 |
+| Workflow | Status | What happens in dev.36 |
 |---|---|---|
 | Casting and concentration | Implemented | Consecutive turns, target changes, interruptions, measured times and manual overrides feed the casting plan. |
 | Spell resistance handoff | Missing | No linked resistance request. The caster must resolve resistance separately and dismiss any inapplicable timer. **37B** |
@@ -81,8 +81,6 @@ Evidence • [Casting](../scripts/spellcasting.mjs) · [Maneuver effects](../scr
 
 | Order | Proposed work | Acceptance check |
 |---|---|---|
-| 36A | Review grappling consequences | Show the affected pair, proposed changes and current hold revision. Require confirmation and reject a stale record. Test all three settings. |
-| 36B | Make injury exceptions easier to resolve | Distinguish combined losses, corrections and already applied conditions. Give the GM a clear recovery decision without duplicating shock or changing HP. |
 | 37A | Compare forecast and native dialog across modifier providers | Exercise tags on and off, localized labels, custom tags, overlapping entries, cancellations and multiple rolls. Record unsupported cases explicitly. |
 | 37B | Link resisted casts to their final outcome | Keep pending and confirmed effects distinct. Test cancellation, refusal, failed casts and variable cost overrides without duplicate charges. |
 | QA | Run before beta and after each shared workflow change | Follow the [three-session checklist](../README.md#three-session-multiplayer-check) in a test world. Include a refresh, permission change and initiative rollback. Compare chat, sheet balances and shared flags on all clients. |
