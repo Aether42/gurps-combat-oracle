@@ -85,3 +85,24 @@ test("canceling twice leaves no GCO adjustment and keeps unrelated bucket change
   for (let i = 0; i < 2; i++) assert.equal(await performAttack(gurps, preview({ penalty: -2 }).handoff), false);
   assert.deepEqual(stack.modifierList.map(row => row.desc), ["original", "player", "player"]);
 });
+
+test("a single modifier with several matching tags applies once while separate entries stack", () => {
+  const roll = preview({ conditions: { usermods: ["-2 fog #hit #all #melee", "-1 rain #hit"] },
+    inputs: { visibility: -2 } });
+  assert.equal(roll.skill, 13);
+  assert.deepEqual(roll.adjustments.skipped, ["Light / visibility"]);
+  assert.deepEqual(roll.handoff, {});
+  const moving = preview({ attack: ranged, maneuver: "move_and_attack",
+    conditions: { usermods: ["-2 moving #hit #ranged #maneuver @man:move_and_attack"] } });
+  assert.equal(moving.adjustments.nativeManeuver, -5);
+  assert.deepEqual(moving.handoff, {});
+});
+
+test("sheet item tags require an exact path even when an entry shares the same prefix", () => {
+  const roll = preview({ conditions: { usermods: [
+    "+2 selected #melee @system.melee.a", "-3 other #melee @system.melee.aa",
+    "-4 nested #hit @system.melee.a.contains.b", "-1 shared #hit"
+  ] } });
+  assert.equal(roll.skill, 17);
+  assert.deepEqual(roll.handoff, {});
+});

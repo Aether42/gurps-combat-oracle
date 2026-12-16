@@ -296,6 +296,7 @@
               <span>{{a}} · {{first.text}}</span>
               {{#if second}}<span>{{b}} · {{second.text}}</span>{{else if override}}<span>{{b}} · No response</span>{{/if}}
               <strong role="status">{{verdict}}{{#if override}} · GM ruling{{/if}}</strong>
+              {{#if followUp}}<small class="gco-muted">{{followUp}}</small>{{/if}}
               {{#if ../contestEditing}}
                 {{#if canReply}}
                   <small>Include all modifiers. Your score and 3d6 roll are shared with the encounter.</small>

@@ -53,7 +53,13 @@ export function turnChecklist(model, facts, handled = new Set()) {
     [prep.key, prep.next.id], confirmed, "Preparation planned");
   if (run && run.results.length < run.steps.length) {
     const index = run.results.length;
-    add("queue", `Step ${index + 1} of ${run.steps.length}`, run.steps[index].label, [index, run.waiting, run.defense?.id]);
+    // A ruling can change while End anyway is displayed, even if the step number stays the same.
+    const defense = run.defense && defenseRequest?.id === run.defense ? defenseRequest : null;
+    const contest = run.waiting && contests.find(row => !row.incoming && row.series === run.waiting);
+    const status = defense?.status || contest?.verdict || ((run.defense || run.waiting) && "Result unavailable");
+    const detail = [run.steps[index].label, status].filter(Boolean).join(" · ");
+    add("queue", `Step ${index + 1} of ${run.steps.length}`, detail,
+      [index, run.defense, defense?.result, run.waiting, contest?.id, contest?.result]);
   } else if (!confirmed && draft.queue?.[0]?.maneuver === draft.maneuver) {
     add("queue", "Review planned queue", `${draft.queue.length} planned`, draft.queue.length);
   } else if (!run && confirmed) {

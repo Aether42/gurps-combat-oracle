@@ -2715,3 +2715,83 @@ test("scene bursts coalesce and an urgent refresh replaces the scheduled update"
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(frames.length, 0);
 });
+
+test("a private contest gesture or a privacy change during the roll prevents publication", async () => {
+  const w = await setupContest();
+  const submit = w.planner.constructor.DEFAULT_OPTIONS.actions.contest;
+  await submit.call(w.planner, { data: { private: true } }, { dataset: {} });
+  assert.equal(w.pc.flags.contest, undefined);
+  assert.equal(w.totals.length, 4);
+  const get = game.settings.get;
+  game.settings.settings = new Set(["core.messageMode"]);
+  let mode = "public";
+  game.settings.get = (scope, key) => key === "messageMode" ? mode : get(scope, key);
+  foundry.dice.Roll.prototype.evaluate = async () => { mode = "self"; return { total: 8 }; };
+  await w.contest();
+  assert.equal(w.pc.flags.contest, undefined);
+  mode = "public";
+  foundry.dice.Roll.prototype.evaluate = async () => ({ total: 9 });
+  await w.contest();
+  const row = await w.select(true);
+  foundry.dice.Roll.prototype.evaluate = async () => { mode = "gm"; return { total: 10 }; };
+  await w.contest("reply", row.id, "13");
+  assert.equal(w.foe.flags.reply_pc, undefined);
+});
+
+test("a revised defense ruling invalidates the previous queued end-turn review", async () => {
+  const w = await setupDefense();
+  w.change("add");
+  await w.confirm();
+  const { id } = await w.view(true);
+  await w.defend("none", id);
+  await w.view(false);
+  const end = review => w.action("endTurn", { dataset: { turn: w.initial.turn, review } });
+  await end();
+  const before = (await w.planner._prepareContext()).checklist;
+  assert.ok(before.ending);
+  w.pc.flags.defenseRequest.ruling = "defended";
+  await end(before.signature);
+  assert.equal(w.combat.turn, 0);
+  const after = (await w.planner._prepareContext()).checklist;
+  assert.notEqual(after.signature, before.signature);
+  await end(after.signature);
+  assert.equal(w.combat.turn, 1);
+});
+
+test("shared follow-up reminders respect the latest ruling without changing conditions or holds", async () => {
+  for (const kind of ["feint", "throw", "takedown"]) {
+    const w = await setupContest("quick", kind);
+    await w.contest();
+    const pending = await w.select(true);
+    assert.equal(pending.followUp, "");
+    await w.contest("reply", pending.id, "10");
+    const won = await w.select(false);
+    assert.equal(won.result, "first");
+    assert.match(won.followUp, kind === "feint" ? /defense penalty/ : /posture and holds/);
+    assert.equal(w.pc.flags.grapple_foe, undefined);
+    assert.equal(w.guard.actor.system.conditions.posture, undefined);
+    game.user.isGM = true;
+    await w.contest("tie", won.id);
+    assert.equal((await w.select(false)).followUp, "");
+  }
+});
+
+test("a queued contest outcome changes the end-turn review even within the same series", async () => {
+  const w = await setupParticipants();
+  w.edit("", "grappleBase", "skills.a");
+  w.edit("", "contestMode", "quick");
+  const { change, confirm, run } = queueControls(w);
+  change("add");
+  await confirm();
+  await run("request", 0);
+  const { id } = await w.select(true);
+  await w.contest("reply", id, "10");
+  await w.select(false);
+  const review = async () => (await w.planner._prepareContext()).checklist;
+  const before = await review();
+  assert.match(before.pending.find(row => row.section === "queue").detail, /Aldric wins/);
+  w.pc.flags.contest.ruling = "second";
+  const after = await review();
+  assert.match(after.pending.find(row => row.section === "queue").detail, /Guard wins/);
+  assert.notEqual(before.signature, after.signature);
+});

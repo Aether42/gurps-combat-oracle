@@ -104,6 +104,10 @@ export function contestRows(model, sources = model.combat.combatants.contents) {
     const effect = !applied && result === "first" ? holdResult(model, other, incoming, request) : {};
     rows.push({ ...row, other, a, b, first, second, verdict, override, label: action.label, mode: mode.label,
       result, series: request.series || request.id,
+      followUp: result === "first" && action.id === "feint"
+        ? "Confirm any defense penalty with the GM. GCO does not apply it to the follow-up roll."
+        : result === "first" && ["throw", "takedown"].includes(action.id)
+          ? "Resolve the outcome at the table. GCO leaves posture and holds unchanged." : "",
       canReply: incoming && result === "pending", repeat: !incoming && result === "repeat",
       hold: null, ...effect, gm: game.user.isGM });
   }

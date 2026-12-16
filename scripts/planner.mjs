@@ -1793,11 +1793,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { operation } = button.dataset;
     const starting = !operation;
     if (starting && !this.#canExecute(initial)) return;
-    if (starting || ["reply", "repeat"].includes(operation)) {
-      const mode = game.settings.settings?.has("core.messageMode") ? "messageMode" : "rollMode";
-      if (rollIsBlind(event) || ["blind", "gm", "self", "blindroll", "gmroll", "selfroll"].includes(game.settings.get("core", mode))) {
-        return ui.notifications.warn("Contests require public rolls. Use a solo check for private rolls.");
-      }
+    const rolling = starting || ["reply", "repeat"].includes(operation);
+    if (rolling && privateRoll(event)) {
+      return ui.notifications.warn("Contests require public rolls. Use a solo check for private rolls.");
     }
     const score = ["reply", "points"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
     if (operation === "points" && (!Number.isSafeInteger(score) || score < 1 || score > Number(button.dataset.limit))) {
@@ -1808,6 +1806,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     const live = () => {
       const model = this.#selection();
+      if (rolling && privateRoll(event)) return null;
       if (model.key !== initial.key || model.turn !== initial.turn || !model.combat.active || !model.combat.started
         || (game.paused && !game.user.isGM) || (!game.user.isGM && !model.combatant.isOwner)) return null;
       return model;

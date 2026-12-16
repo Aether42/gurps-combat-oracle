@@ -2,10 +2,10 @@
   "id": "gurps-combat-oracle",
   "title": "GURPS Combat Oracle",
   "description": "Prepare your next GURPS combat turn and compare attack rolls while combat is underway.",
-  "version": "0.1.0-dev.33",
+  "version": "0.1.0-dev.34",
   "url": "https://github.com/Aether42/gurps-combat-oracle",
   "manifest": "https://raw.githubusercontent.com/Aether42/gurps-combat-oracle/master/module.json",
-  "download": "https://github.com/Aether42/gurps-combat-oracle/releases/download/v0.1.0-dev.33/gurps-combat-oracle-0.1.0-dev.33.zip",
+  "download": "https://github.com/Aether42/gurps-combat-oracle/releases/download/v0.1.0-dev.34/gurps-combat-oracle-0.1.0-dev.34.zip",
   "compatibility": {
     "minimum": "13.351",
     "maximum": "14",

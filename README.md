@@ -11,7 +11,9 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.33
+## First turn in dev.34
+
+See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.35–37.
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -50,7 +52,7 @@ Open **Advanced → Turn checklist** to review checks, movement, remaining rolls
 
 The checklist uses GCO records and the Game Aid effects available on your actor. It can show modifier text and remaining time when the source provides them. Initiative estimates use the current turn order. Foundry and the Game Aid still manage expiration. Rolls made outside GCO may need to be marked handled.
 
-**End turn** advances immediately when there is no outstanding work. Otherwise, choose an item to return to its controls, choose **Keep playing** to close the review or choose **End anyway** to advance without resolving the listed work. Changing initiative directly in Foundry bypasses this review.
+**End turn** advances immediately when there is no outstanding work. Otherwise, choose an item to return to its controls, choose **Keep playing** to close the review or choose **End anyway** to advance without resolving the listed work. If a queued defense or contest outcome changes while the review is open, review the updated result before choosing **End anyway** again. Changing initiative directly in Foundry bypasses this review.
 
 ### Guided damage
 
@@ -153,10 +155,10 @@ The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grap
 
 1. In **Grappling**, **Feint** or **All-Out Attack (Feint)**, choose a visible opponent in the encounter and select your check. Set **Resolution** to **Quick Contest** or **Regular Contest**. Leave it on **Solo · Game Aid** for a private roll or ordinary defense.
 2. Confirm the maneuver, check your effective score and click **Roll & request**. Automatic movement can still run first. GCO uses Foundry 3d6 and shares both scores and rolls as encounter data, independent of the plan whisper. Private roll modes block shared rolls. The initiator uses the selected sheet level plus any grappling modifier. Game Aid bucket and tagged adjustments do not apply.
-3. The opponent’s owner or GM selects the responding token and opens GCO. Under **Contests**, enter the effective score including modifiers and choose **Roll response**, even off turn. The GM can respond for an NPC.
+3. Use public rolls for shared contests. If the roll becomes private before the result is saved, GCO leaves it unpublished. The opponent’s owner or GM selects the responding token and opens GCO. Under **Contests**, enter the effective score including modifiers and choose **Roll response**, even off turn. The GM can respond for an NPC.
 4. Both participants see the rolls, margins and result. Quick Contests compare success, then margins. Equal margins with the same success status tie. In a Regular Contest, when both succeed or both fail, the initiator can choose **Roll next attempt** when the table is ready. This starts a fresh pair of rolls.
 5. Use **GM ruling** to choose either winner or a tie, or clear the ruling to restore the calculated result. Check special cases and action-specific effects at the table. For a winning Grapple or Break Free, select the holder to **Confirm grapple** or **Confirm release**. A ruling never changes a hold by itself. Changing a ruling after applying a hold requires a manual correction.
-6. The initiator or GM can **Close contest** to clear the panel and allow a new request. Each combatant can initiate one open contest and respond to several. Requests survive reloads. A closed request’s last reply can remain on the responding combatant until replaced. No contest advances initiative, applies a Feint penalty or adjusts control points automatically.
+6. The initiator or GM can **Close contest** to clear the panel and allow a new request. Each combatant can initiate one open contest and respond to several. Requests survive reloads. A closed request’s last reply can remain on the responding combatant until replaced. No contest advances initiative, applies a Feint penalty or adjusts control points automatically. A winning Feint, Judo Throw or Takedown now includes a reminder of what the table still needs to resolve.
 
 ### Active grapples
 
@@ -198,7 +200,7 @@ The forecast starts with sheet skill and lists the adjustments before the final 
 - Open **Attack options** for light and visibility, cover, concealment, attacker and target posture, size and melee close combat. Enter signed whole numbers for adjustments missing from the forecast. Pins and queued attacks retain their own values.
 - For ranged attacks enter **Target speed** in yards per second. GCO adds speed to the measured distance for the configured range table and applies only the change in penalty. Speed does not change physical distance or maximum range. Leave the field blank if speed is already accounted for.
 - The breakdown separates plan, sheet, target and bucket entries. When GCO recognizes a matching native category, it skips that planned adjustment and displays a warning. Matching relies on labels and available tags. Check custom or translated labels and private target effects in the Game Aid dialog. **Other skill modifier** always adds to the total, so enter only the remaining difference.
-- The forecast includes the current Modifier Bucket. When automatic tagged modifiers are enabled, GCO skips old tagged bucket entries and previews matching actor, item and observable target effects, including shock, posture, size, Aim and Evaluate. Unobservable target effects can still affect the Game Aid roll. With automatic tags off, use the bucket or the manual field for these effects.
+- The forecast includes the current Modifier Bucket. A sheet modifier with several matching tags counts once per line. Item-specific tags must match the entire sheet entry path. When automatic tagged modifiers are enabled, GCO skips old tagged bucket entries and previews matching actor, item and observable target effects, including shock, posture, size, Aim and Evaluate. Unobservable target effects can still affect the Game Aid roll. With automatic tags off, use the bucket or the manual field for these effects.
 - GCO sends hit location, planned skill adjustments and any missing maneuver or range adjustment. The Game Aid supplies its own tagged modifiers and asks for shots on multi-shot attacks. Choose the forecast shot count in that prompt. Damage bonuses, defense penalties and FP are separate from this attack roll.
 - Example using skill 14, Telegraphic Attack (+4), a visibility bucket entry (−2) and a manual adjustment (−1) gives skill 15. GCO sends +3. The Game Aid already has the −2. Cancel the dialog and retry to check that the original bucket entry remains and the +3 appears once.
 - **End turn** lets you review outstanding actions before advancing initiative, even if you skip confirmation. A failed advance keeps the current turn available for another attempt.
@@ -207,7 +209,7 @@ The forecast starts with sheet skill and lists the adjustments before the final 
 
 Automatic movement follows only a path you queued. For a direct attack, GCO checks the planned endpoint before moving and checks the actual position again before starting the attack. A blocked or shortened path, a lost target, a changed turn or a pause stops the sequence. Check the message under the action buttons, correct the issue and continue manually. If the live maneuver changed, **Restore maneuver** reapplies the confirmed choice without repeating the whisper, movement or roll.
 
-GCO starts at most one direct attack per confirmation using the Game Aid’s normal roll settings. Resolve additional attacks and actions such as Feint, casting and defenses separately. If you want to adjust the Modifier Bucket before starting the roll, use step-by-step play.
+With an empty queue, confirmation can start one direct attack. A confirmed queue runs its listed steps until a pause or decision. Shared contests require an explicit public roll. Casting and defense responses use their own controls. If you want to adjust the Modifier Bucket before starting the roll, use step-by-step play.
 
 ## Queued movement
 

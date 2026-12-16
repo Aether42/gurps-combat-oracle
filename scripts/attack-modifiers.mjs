@@ -55,24 +55,23 @@ export function attackModifiers({ actor, target, attack, maneuver, settings, buc
     const include = (line, label) => {
       if (typeof line !== "string") return;
       if (label !== "actor") line = line.replace(/GURPS\.\w+/, key => localize(key));
-      if (line.includes("@system") && !line.includes(`@system.${attack.id}`)) return;
+      if (line.includes("@system") && !line.split(/\s+/).includes("@system." + attack.id)) return;
       if (line.includes("#maneuver") && !line.includes("@man:") && !line.includes(attack.name)) return;
       // During drafting the current maneuver's hit adjustment will be replaced.
       const source = /@man:(\S+)/.exec(line)?.[1];
       if (source && source !== "evaluate" && source !== maneuver) return;
-      for (const match of line.matchAll(/#(\S+)/g)) {
-        const tag = match[1].toLowerCase();
-        if (!accepted.has(tag)) continue;
-        const value = Number(/[+-]\d+/.exec(line)?.[0] ?? 0);
-        cap = Math.min(cap, limit(line));
-        if (source && source !== "evaluate") {
-          nativeManeuver += source === "move_and_attack" && tag === "ranged"
-            ? Math.min(-2, attack.bulk ?? 0) : value;
-        } else {
-          const name = line.split(/[#@]/, 1)[0].replace(/^[+-]\d+\s*/, "").trim();
-          const title = line.includes("@sizemod") ? "size" : source === "evaluate" ? "Evaluate" : name || label;
-          add(`${label === "target" ? "target" : "sheet"} · ${title}`, value, label);
-        }
+      // Tags select the modifier line. Several matches still describe one adjustment.
+      const matching = [...line.matchAll(/#(\S+)/g)].map(match => match[1].toLowerCase()).filter(tag => accepted.has(tag));
+      if (!matching.length) return;
+      const value = Number(/[+-]\d+/.exec(line)?.[0] ?? 0);
+      cap = Math.min(cap, limit(line));
+      if (source && source !== "evaluate") {
+        nativeManeuver += source === "move_and_attack" && attack.kind === "ranged" && matching.includes("ranged")
+          ? Math.min(-2, attack.bulk ?? 0) : value;
+      } else {
+        const name = line.split(/[#@]/, 1)[0].replace(/^[+-]\d+\s*/, "").trim();
+        const title = line.includes("@sizemod") ? "size" : source === "evaluate" ? "Evaluate" : name || label;
+        add(`${label === "target" ? "target" : "sheet"} · ${title}`, value, label);
       }
     };
     for (const line of live.usermods ?? []) include(line, "actor");
