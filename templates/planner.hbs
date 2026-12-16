@@ -1,3 +1,7 @@
+{{#*inline "planButton"}}
+  <button type="button" data-action="savedPlan" data-operation="{{op}}" data-id="{{planId}}" data-turn="{{@root.turn}}" {{#if primary}}class="gco-primary"{{/if}}>{{text}}</button>
+{{/inline}}
+
 {{#*inline "injuryButton"}}
   <button type="button" data-action="injury" data-operation="{{op}}" data-key="{{key}}" {{#if primary}}class="gco-primary"{{/if}} {{#unless enabled}}disabled{{/unless}}>{{text}}</button>
 {{/inline}}
@@ -98,6 +102,7 @@
       <aside class="gco-guide" data-section="help" aria-label="Planner help">
         <div class="gco-queue-row"><h3>How to play a turn</h3><button type="button" class="gco-link" data-action="jump" data-id="help">Close help</button></div>
         <p><b>Prepare</b> while others act. Ready shares your status. {{#if advanced}}Use the shortcuts above to jump between sections.{{else}}More options opens extra controls. Advanced shows the full plan, modifiers and queue editor.{{/if}}</p>
+        <p><b>Repeat last turn</b> loads your last confirmed plan. <b>Favorites</b> saves named drafts for this actor. Load, review and confirm to play. Use Advanced to manage favorites.</p>
         {{#if movementSection}}<p><b>Move</b> by queuing a path first. Plot path lets you click waypoints or drag a preview. Escape finishes plotting.</p>{{/if}}
         {{#if attackPlan}}<p><b>Attack</b> shows roll success. Choose {{#unless advanced}}More options → {{/unless}}Compare to account for a defense or pin a second choice.</p>{{/if}}
         {{#if prep}}<p><b>Prep</b> tracks optional checks for this bow across turns. Choose the sheet skills and modifiers your table uses. Mark complete records a table ruling without rolling.</p>{{/if}}
@@ -372,6 +377,71 @@
         {{/each}}
       </section>
     {{/if}}
+
+    {{#with favorites}}
+      <section class="gco-favorites" aria-label="Saved plans" data-section="favorites" tabindex="-1">
+        <div class="gco-plan-bar">
+          <button type="button" data-action="savedPlan" data-operation="load" data-id="last" data-turn="{{../turn}}" {{#unless repeat}}disabled{{/unless}} data-tooltip="{{#if repeat}}{{repeat}}{{else}}Confirm a plan to enable repeat{{/if}}">↻ Repeat last turn</button>
+          <button type="button" data-action="savedPlan" data-operation="toggle" data-turn="{{../turn}}" aria-expanded="{{#if open}}true{{else}}false{{/if}}">★ Favorites{{#if count}} ({{count}}){{/if}}</button>
+        </div>
+        {{#if temporary}}<small class="gco-missing">Saved plans are available for this session only.</small>{{/if}}
+        {{#if open}}
+          <div class="gco-plan-list">
+            {{#if missing}}
+              <b>{{pendingName}} · Choose replacement targets</b>
+              {{#each missing}}
+                <label>{{label}}
+                  <select name="favoriteTarget" data-slot="{{index}}">
+                    <option value="">Choose a visible target</option>
+                    {{#each choices}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}} · {{distance}}</option>{{/each}}
+                  </select>
+                </label>
+              {{/each}}
+              <div class="gco-action-row">{{> planButton op="load" planId=pending text="Load plan" primary=true}}{{> planButton op="cancel" text="Cancel"}}</div>
+            {{else}}
+              {{#unless edit}}
+                {{#each items}}
+                  <div class="gco-favorite-row">
+                    <button type="button" data-action="savedPlan" data-operation="load" data-turn="{{@root.turn}}" data-id="{{id}}">
+                      <b>{{name}}</b><small>{{summary}}</small>
+                    </button>
+                    {{#if @root.advanced}}{{> planButton op="manage" planId=id text="Manage"}}{{/if}}
+                  </div>
+                {{/each}}
+              {{/unless}}
+              {{#if deleting}}
+                <b>Delete “{{name}}”?</b>
+                <div class="gco-action-row">{{> planButton op="remove" planId=edit text="Delete favorite"}}{{> planButton op="cancel" text="Cancel"}}</div>
+              {{else}}
+                <label>{{#if edit}}Favorite name{{else}}Save current draft{{/if}}
+                  <input name="favoriteName" type="text" maxlength="60" value="{{name}}" placeholder="Name this plan" autocomplete="off">
+                </label>
+                {{#if ../advanced}}
+                  <div class="gco-save-options">
+                    <label><input type="checkbox" name="favoriteOption" data-option="targets" {{#if options.targets}}checked{{/if}}>Keep targets</label>
+                    <label><input type="checkbox" name="favoriteOption" data-option="sequence" {{#if options.sequence}}checked{{/if}}>Include queue</label>
+                    <label><input type="checkbox" name="favoriteOption" data-option="modifiers" {{#if options.modifiers}}checked{{/if}}>Manual modifiers</label>
+                    <label><input type="checkbox" name="favoriteOption" data-option="path" {{#if options.path}}checked{{/if}}>Keep path</label>
+                  </div>
+                {{/if}}
+                <div class="gco-action-row">
+                  {{#if edit}}
+                    {{> planButton op="replace" planId=edit text="Update from draft" primary=true}}
+                    {{> planButton op="rename" planId=edit text="Rename"}}
+                    {{> planButton op="duplicate" planId=edit text="Duplicate"}}
+                    {{> planButton op="delete" planId=edit text="Delete"}}
+                    {{> planButton op="cancel" text="Cancel"}}
+                  {{else}}
+                    {{> planButton op="save" text="Save favorite" primary=true}}
+                  {{/if}}
+                </div>
+                <small class="gco-muted">{{#if edit}}Update replaces this favorite with the current draft and checked settings.{{else}}Private to this actor in this browser. Loading replaces your draft.{{/if}}</small>
+              {{/if}}
+            {{/if}}
+          </div>
+        {{/if}}
+      </section>
+    {{/with}}
 
     <div class="gco-fields" data-section="plan" tabindex="-1">
       <label>Maneuver <select name="maneuver" {{#unless maneuverEditing}}disabled{{/unless}}>

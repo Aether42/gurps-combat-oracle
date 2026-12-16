@@ -2,6 +2,7 @@ import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { activeSpells, castingPlan, readCasting, spellCost, spellKey, shareTimer, timerShared } from "./spellcasting.mjs";
+import { PlanLibrary, libraryKey, capturePlan, restorePlan, presetDefaults } from "./saved-plans.mjs";
 import { installDashboard } from "./dashboard.mjs";
 import { WAIT_MODES, TRIGGERS, RESPONSES, waitInputs, waitMode, currentWait, armWait, reactionModel,
   waitControls, transition, detectWait, notifyWait } from "./wait.mjs";
@@ -436,6 +437,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     actions: {
       toggleView: TurnPlanner.#toggleView,
       moreOptions: TurnPlanner.#moreOptions,
+      savedPlan: TurnPlanner.#savedPlan,
       injury: TurnPlanner.#injury,
       jump: TurnPlanner.#jump,
       suggest: TurnPlanner.#queueSuggestion,
@@ -486,6 +488,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   #drafts = drafts;
+  #library = new PlanLibrary();
+  #savedPanel = null;
   #advanced = false;
   #expandedPlan = null;
   #reviewTurn = null;
@@ -649,6 +653,111 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#drafts.update(key, patch);
     if (!keepConfirmation) this.#confirmation = null;
     void this.render();
+  }
+
+  #planMenu(model) {
+    const data = this.#library.read(libraryKey(model));
+    const panel = this.#savedPanel?.turn === model.turn ? this.#savedPanel : null;
+    const describe = item => [maneuverLabel(item.plan.maneuver), item.plan.attack?.label || item.plan.spell?.label,
+      item.plan.queue?.length && `${item.plan.queue.length} steps`].filter(Boolean).join(" · ");
+    const items = panel?.open && data.items.map(item => ({ id: item.id, name: item.name, summary: describe(item) }));
+    const menu = { items, count: data.items.length, repeat: data.last && describe(data.last), temporary: data.temporary, ...panel };
+    if (panel?.missing) {
+      const targets = this.#presetTargets(model, panel.maneuver);
+      menu.missing = panel.missing.map(slot => ({ ...slot, choices: targets.map(row => ({
+        id: row.id, name: row.name, distance: row.distanceText, selected: panel.replacements[slot.index] === row.id
+      })) }));
+    }
+    return menu;
+  }
+
+  #presetTargets(model, maneuver) {
+    const includeSelf = maneuver === CONCENTRATE;
+    return includeSelf === model.pickSpellTarget ? model.targets :
+      sceneTargetRows(canvas.tokens.placeables, model.token, model.grid, model.units, game.user.isGM, dispositionFilters(), { includeSelf });
+  }
+
+  #snapshot(model, options) {
+    const attack = draftAttack(model);
+    const spell = model.pickSpellTarget && getSpells(model.token.actor).find(item => item.id === model.draft.spellId);
+    return capturePlan(model, { attack, prep: bowPlan(model, attack), spell, grapple: currentGrapple(model), wait: waitPlan(model) }, options);
+  }
+
+  #rememberPlan(model) {
+    try {
+      const key = libraryKey(model);
+      const data = this.#library.read(key);
+      const plan = this.#snapshot(model, { ...presetDefaults, modifiers: true, path: true });
+      this.#library.write(key, { ...data, last: { id: "last", name: "Last turn", plan } });
+    } catch (error) {
+      console.warn("GURPS Combat Oracle | Could not remember plan", error);
+    }
+  }
+
+  static #savedPlan(_event, button) {
+    const model = this.#selection();
+    const { operation, id, turn } = button.dataset;
+    if (!model.key || model.key !== this.#renderedKey || turn !== model.turn || this.#busy || this.#confirmation
+      || this.#confirmedManeuver(model) || this.#plotKey || this.#reviewTurn === turn) return;
+    const key = libraryKey(model);
+    const data = this.#library.read(key);
+    const panel = this.#savedPanel?.turn === turn ? this.#savedPanel : null;
+    const item = id === "last" ? data.last : data.items.find(row => row.id === id);
+    const fresh = () => ({ turn, open: true, name: "", options: { ...presetDefaults } });
+    const show = state => {
+      this.#savedPanel = state;
+      if (state?.open) this.#focusSection = "favorites";
+      void this.render();
+    };
+    if (operation === "toggle") return show(panel?.open ? null : fresh());
+    if (operation === "cancel") return show(fresh());
+    if (operation === "load") {
+      if (!item) return ui.notifications.warn("This plan is no longer available.");
+      const targets = this.#presetTargets(model, item.plan.maneuver);
+      const replacements = panel?.pending === id ? panel.replacements : {};
+      const result = restorePlan({ ...model, targets }, item.plan, replacements);
+      if (result.error) return ui.notifications.warn(result.error);
+      if (result.missing) return show({ ...fresh(), missing: result.missing, replacements,
+        pending: id, pendingName: item.name, maneuver: item.plan.maneuver });
+      const { patch } = result;
+      if (patch.route) {
+        const live = { ...model, draft: { ...model.draft, ...patch } };
+        const route = assessRoute(model.token.document, model.grid, patch.route,
+          { allowance: draftMoveAllowance(live), factor: model.factor, countSpent: false, preview: true });
+        if (route.reason) patch.route = null;
+      }
+      if (item.plan.route && !patch.route) ui.notifications.warn("Saved path no longer fits. Plot a new path if needed.");
+      this.#savedPanel = null;
+      this.#expandedPlan = null;
+      this.#pickerKey = null;
+      this.#nativeTarget.reset();
+      this.#spellsOpen = true;
+      this.#focusSection = "plan";
+      return this.#update(patch);
+    }
+    if (!panel?.open || panel.missing) return;
+    if (operation !== "save" && (!this.#advanced || !item || id === "last")) return;
+    if (operation === "manage") return show({ ...fresh(), edit: id, name: item.name, options: { ...presetDefaults, ...item.plan.options } });
+    if (operation !== "save" && panel.edit !== id) return;
+    if (operation === "delete") return show({ ...panel, deleting: true, name: item.name });
+    const name = panel.name.trim().slice(0, 60);
+    const exists = (value, except) => data.items.some(row => row.id !== except && row.name.toLowerCase() === value.toLowerCase());
+    if (operation === "remove" && panel.deleting) data.items = data.items.filter(row => row.id !== id);
+    else if (operation === "duplicate") {
+      let copy;
+      for (let n = 1; !copy || exists(copy); n++) copy = item.name.slice(0, 48) + (n === 1 ? " copy" : " copy " + n);
+      data.items.push({ ...item, id: foundry.utils.randomID(), name: copy });
+    } else if (["save", "rename", "replace"].includes(operation)) {
+      if (!name || exists(name, operation === "save" ? null : id)) return ui.notifications.warn("Choose a unique favorite name.");
+      if (operation === "rename") item.name = name;
+      else {
+        const plan = this.#snapshot(model, this.#advanced ? panel.options : presetDefaults);
+        if (operation === "save") data.items.push({ id: foundry.utils.randomID(), name, plan });
+        else Object.assign(item, { name, plan });
+      }
+    } else return;
+    this.#library.write(key, data);
+    show(fresh());
   }
 
   #markRolled({ key, turn }, action = "roll") {
@@ -1053,6 +1162,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     return {
       key, turn, guided, damageReview, advanced, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
+      favorites: maneuverEditing && !this.#confirmation && !this.#plotKey && !checklist?.ending && this.#planMenu(model),
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       checklist, holds: facts.holds,
@@ -1128,6 +1238,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         control.focus({ preventScroll: true });
       }
     }
+    part.addEventListener("input", ({ target }) => {
+      const panel = this.#savedPanel;
+      if (!panel || panel.turn !== context.turn) return;
+      if (target.name === "favoriteName") panel.name = target.value;
+      if (target.name === "favoriteOption" && Object.hasOwn(presetDefaults, target.dataset.option)) panel.options[target.dataset.option] = target.checked;
+      if (target.name === "favoriteTarget" && panel.missing) panel.replacements[target.dataset.slot] = target.value;
+    });
     part.addEventListener("change", event => {
       const { name, value } = event.target;
       if (name?.startsWith("wait.")) {
@@ -1240,6 +1357,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static #toggleView(_event, button) {
     this.#advanced = button.dataset?.view ? button.dataset.view === "advanced" : !this.#advanced;
+    if (!this.#advanced && this.#savedPanel?.edit) this.#savedPanel = null;
     this.#expandedPlan = null;
     this.#helpOpen = false;
     this.#focusSection = null;
@@ -1803,6 +1921,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!armedWait) throw new Error("Wait could not be saved");
         this.#drafts.update(model.key, { armedWait });
       }
+      this.#rememberPlan(model);
+      this.#savedPanel = null;
       this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver, rolled: new Set(),
         guided: game.settings.get(MODULE_ID, "guidedDamage") === true });
       this.#hits.delete(model.key);

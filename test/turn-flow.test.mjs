@@ -2221,6 +2221,60 @@ test("pending concentration takes priority over a queued route and planned rolls
   assert.deepEqual(checklist.pending.map(row => row.section), ["concentration", "move", "queue"]);
 });
 
+test("repeat restores the confirmed sequence before queue consumption without executing it again", async () => {
+  const w = await setup({ targetId: "guard" });
+  const saved = new Map();
+  globalThis.localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const view = () => w.planner._prepareContext();
+  const { change, confirm } = queueControls(w);
+  change("add");
+  change("add");
+  change("condition", 1, "success");
+  w.toggle(false);
+  w.action("use");
+  w.action("cancel");
+  assert.equal((await view()).favorites.repeat, null);
+  await confirm();
+  const active = await view();
+  assert.ok(!active.favorites && active.queue.active);
+  const before = [...w.calls];
+  w.combat.round++;
+  const next = await view();
+  assert.match(next.favorites.repeat, /2 steps/);
+  assert.equal(next.queue.rows.length, 0);
+  const repeat = turn => w.action("savedPlan", { dataset: { operation: "load", id: "last", turn } });
+  repeat(active.turn);
+  assert.equal((await view()).queue.rows.length, 0);
+  repeat(next.turn);
+  const restored = await view();
+  assert.equal(restored.queue.rows.length, 2);
+  assert.equal(restored.queue.rows[1].condition, "After success");
+  assert.ok(!restored.confirmed && !restored.queue.active && !restored.confirming);
+  assert.deepEqual(w.calls, before);
+});
+
+test("repeat carries spell inputs without rewinding live spell timers or charging FP", async () => {
+  const w = await setupCaster();
+  const saved = new Map();
+  globalThis.localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  w.adjust("cost", "2");
+  await w.confirm();
+  await w.cast();
+  w.combat.round++;
+  w.adjust("cost", "4");
+  w.chooseManeuver("attack");
+  const before = await w.view();
+  w.action("savedPlan", { dataset: { turn: before.turn, operation: "load", id: "last" } });
+  const after = await w.view();
+  assert.equal(after.spellPlan.casting.cost, 2);
+  assert.equal(after.spellPlan.casting.penalty, 1);
+  assert.equal(after.spellPlan.casting.spent, false);
+  assert.equal(after.ongoing[0].left, 1);
+  assert.equal(after.ongoing[0].id, before.ongoing[0].id);
+  assert.equal(w.fp.value, 6);
+  assert.equal(w.rolls.length, 1);
+});
+
 test("Basic keeps the forecast, saved modifiers and queue while reducing routine controls", async () => {
   const w = await setup({ targetId: "guard" });
   const view = () => w.planner._prepareContext();

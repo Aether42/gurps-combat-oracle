@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.30
+## First turn in dev.31
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -26,6 +26,17 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 - For step-by-step play, uncheck **Execute automatically** and choose **Confirm maneuver**. GCO remembers your choice on confirmation. You can also change **Execute plans automatically** in the module settings. While paused, confirmation only applies the maneuver and sends the summary. Resume and use the action buttons to continue.
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
 - Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and check **Resources** before adjusting FP yourself.
+
+### Saved plans
+
+**Repeat last turn** loads the last plan you confirmed for this actor, including its original queue, manual modifiers and any path that still fits. Opening or canceling a review leaves the previous repeat plan in place. Loading replaces the editable draft. It leaves Foundry targeting, movement and dice alone until you confirm.
+
+1. Set up a draft and choose **Favorites** above **Maneuver**. Enter a name and choose **Save favorite**. Basic remembers targets, preparation choices and conditional queue steps. It leaves out plotted paths and manual situational modifiers.
+2. Choose a favorite to load it. GCO checks saved targets against visible tokens in the same scene. If a target is missing, choose a replacement for the indicated steps. Steps that originally shared a target stay grouped. Review the updated forecast, resource warnings and route before confirming.
+3. In **Advanced**, choose whether to keep targets, include the queue, keep manual modifiers or save a path. With targets off, a single target slot uses your current valid draft target. Multiple slots prompt separately. A saved path needs the same scene, starting position and a valid movement preview.
+4. To edit a sequence, load the favorite and make changes in **Advanced → Queue**. Return to **Favorites → Manage → Update from draft** to replace the saved plan with the current inputs and checked settings. **Rename**, **Duplicate** and **Delete** also appear under **Manage**.
+
+Favorites and repeat history are private to this browser, world, user and actor across encounters. Tokens using the same base actor share that actor's library. If browser storage fails, new saves last only for the session. GCO uses current sheet values, active effects, inventory and spell timers. It never reloads previous dice results, completed preparation checks or deductions.
 
 ### Turn checklist
 

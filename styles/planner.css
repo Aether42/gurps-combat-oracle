@@ -1,3 +1,14 @@
+.gco-favorites, .gco-plan-list { display: grid; gap: 8px; min-width: 0; }
+.gco-plan-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.gco-planner .gco-plan-bar button { color: var(--gco-accent); font-size: 12px; padding-inline: 4px; }
+.gco-plan-list { padding: 9px; border: 1px solid var(--gco-edge); border-radius: 7px; background: var(--gco-panel); }
+.gco-plan-list label { display: grid; gap: 4px; font-size: 12px; }
+.gco-favorite-row { display: flex; gap: 6px; align-items: center; }
+.gco-favorite-row button:first-child { display: grid; flex: 1; height: auto; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.gco-favorite-row small { color: var(--gco-muted); }
+.gco-planner .gco-favorite-row button[data-operation="manage"] { width: auto; }
+.gco-save-options { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.gco-save-options label { display: flex; align-items: center; }
 .gco-window {
   --gco-bg: #161a1c;
   --gco-panel: #22282b;
