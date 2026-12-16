@@ -6,6 +6,7 @@ import { maneuverProgress } from "./maneuver-effects.mjs";
 import { injuryView } from "./injury.mjs";
 import { waitControls, transition } from "./wait.mjs";
 import { defenseView, respondDefense } from "./active-defense.mjs";
+import { resistanceRows } from "./resistance.mjs";
 import { contestRows, contestAction } from "./contests.mjs";
 import { grappleState, changeHold } from "./grapple-state.mjs";
 import { canSetReadiness, isReady, setReadiness } from "./readiness.mjs";
@@ -74,6 +75,10 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
       detail("Defense", defense.unavailable ? "Unavailable" : `${defense.name} · ${defense.status}`,
         defense.unavailable ? [] : defense.ruling ? [rule("Clear ruling", "reset")] : [rule("Hit", "hit"), rule("Defended", "defended")]);
     }
+    for (const row of resistanceRows(model, index?.resistances.get(doc.id))) {
+      if (!row.incoming || row.respond) alerts.push(row.status);
+      detail("Spell resistance", row.status, [button("Review", "planner", "resistance")]);
+    }
     for (const contest of contestRows(model, index?.contests.get(doc.id))) {
       if (contest.canReply) alerts.push("Contest response");
       if (contest.review) alerts.push(contest.review);
@@ -130,9 +135,15 @@ function targetsFor(combat) {
 function relationships(docs, targets, advanced) {
   const byId = new Map(docs.map(doc => [doc.id, doc]));
   const contests = new Map(docs.map(doc => [doc.id, []]));
+  const resistances = new Map(docs.map(doc => [doc.id, []]));
   const holds = new Map(docs.map(doc => [doc, new Set()]));
   for (const doc of docs) {
     const request = doc.getFlag?.(MODULE_ID, "contest");
+    const spell = doc.getFlag?.(MODULE_ID, "spellResistance");
+    if (spell?.id) {
+      resistances.get(doc.id).push(doc);
+      resistances.get(spell.targetId)?.push(doc);
+    }
     if (request?.id) {
       contests.get(doc.id).push(doc);
       if (request.targetId !== doc.id) contests.get(request.targetId)?.push(doc);
@@ -146,7 +157,7 @@ function relationships(docs, targets, advanced) {
       holds.get(other).add(doc);
     }
   }
-  return { contests, holds, byToken: new Map(targets.map(entry => [entry.token, entry])) };
+  return { contests, resistances, holds, byToken: new Map(targets.map(entry => [entry.token, entry])) };
 }
 
 export function dashboardData(combat, advanced, attention, localTimers) {

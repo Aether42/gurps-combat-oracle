@@ -1,3 +1,7 @@
+{{#*inline "resistButton"}}
+  <button type="button" data-action="resistance" data-operation="{{op}}" data-id="{{id}}" data-key="{{key}}" {{#if primary}}class="gco-primary"{{/if}}>{{text}}</button>
+{{/inline}}
+
 {{#*inline "panelButton"}}
   <button type="button" class="gco-fold" data-action="fold" data-id="{{panel}}" aria-expanded="{{#if open}}true{{else}}false{{/if}}">
     <span aria-hidden="true">{{#if open}}▾{{else}}▸{{/if}}</span>{{label}}
@@ -325,6 +329,54 @@
         <button type="button" class="gco-link" data-action="contest" data-operation="clearFeint" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../contestEditing}}disabled{{/unless}}>Clear Feint</button>
       </section>
     {{/with}}
+    {{#if comparisons}}
+      <details class="gco-grapple" data-disclosure="roll-comparisons">
+        <summary>Forecast and Game Aid · {{comparisons.length}} rolls</summary>
+        {{#each comparisons}}
+          <div {{#if changed}}class="gco-missing"{{/if}}>{{number}}. {{label}} · Forecast {{forecast}} · Rolled against {{actual}}</div>
+        {{/each}}
+        <small>Check the chat roll for changes made in the native dialog.</small>
+      </details>
+    {{/if}}
+    {{#if resistances}}
+      <section class="gco-grapple" data-section="resistance" aria-label="Spell resistance" tabindex="-1">
+        <h3>Spell resistance</h3>
+        {{#each resistances}}
+          <div class="gco-contest gco-resistance">
+            <strong>{{name}} · {{status}}{{#if ruling}} · GM ruling{{/if}}</strong>
+            <small>{{type}} · Casting margin {{margin}}{{#if roll}} · Resistance {{roll}}{{else if waived}} · Waived{{/if}}</small>
+            {{#if ../contestEditing}}
+              {{#if respond}}
+                <small>Enter the final score including modifiers. The score and 3d6 roll are shared with the encounter.</small>
+                <div class="gco-points">
+                  <label>Score <input type="number" min="3" step="1" required value="{{score}}"></label>
+                  {{> resistButton op="roll" text="Roll resistance" primary=true}}
+                </div>
+                {{> resistButton op="waive" text="Waive resistance"}}
+              {{/if}}
+              {{#if ../advanced}}<small>A successful resistance wins ties. Check special limits and critical results with the GM.</small>{{/if}}
+              {{#if gm}}
+                <details><summary>GM ruling</summary><div class="gco-action-row">
+                  {{> resistButton op="applied" text="Spell succeeds"}}
+                  {{> resistButton op="resisted" text="Resisted"}}
+                  {{#if ruling}}{{> resistButton op="reset" text="Clear ruling"}}{{/if}}
+                </div></details>
+              {{/if}}
+              {{#unless incoming}}
+                {{#if finish}}{{> resistButton op="finish" text="Confirm outcome" primary=true}}{{/if}}
+                {{#if local}}
+                  <small>FP was reviewed at casting. Only a confirmed success starts a planned timer.</small>
+                  {{#unless finish}}{{> resistButton op="cancel" text="Close without effect"}}{{/unless}}
+                {{else}}
+                  <small>Confirm on the original caster’s client to activate a planned timer.</small>
+                  {{#if canClear}}<details><summary>Lost caster draft</summary>{{> resistButton op="cancel" text="Close without effect"}}</details>{{/if}}
+                {{/if}}
+              {{/unless}}
+            {{/if}}
+          </div>
+        {{/each}}
+      </section>
+    {{/if}}
     {{#if contests.length}}
       <section class="gco-grapple" data-section="contests" aria-label="Contests" tabindex="-1">
         <h3>Contests</h3>
@@ -591,6 +643,15 @@
           {{#if spellPlan.name}}
             <strong>{{> gcoTerm spellPlan.term}}</strong>
             {{#with spellPlan.casting}}
+              <label>Resistance{{#if sheetResistance}} · Sheet suggests {{sheetResistance}}{{/if}}
+                <select name="casting" data-step="resistance" data-spell="{{../spellPlan.id}}" {{#unless ../editing}}disabled{{/unless}}>
+                  <option value="">None</option>
+                  <option value="WILL" {{#if (eq resistance "WILL")}}selected{{/if}}>Request Will</option>
+                  <option value="HT" {{#if (eq resistance "HT")}}selected{{/if}}>Request HT</option>
+                  <option value="custom" {{#if (eq resistance "custom")}}selected{{/if}}>Request another score</option>
+                </select>
+              </label>
+              {{#if resistance}}<small>Public rolls only. A successful cast shares its margin and requested check with the encounter.</small>{{/if}}
               <div class="gco-forecast gco-casting" role="status">
                 <strong>{{#if spent}}Rolled this turn{{else}}{{progressLabel}}{{/if}}</strong>
                 {{#if skill}}<p>Skill {{skill}} · active penalty {{penalty}} · net modifier {{modifier}}</p>{{/if}}
@@ -607,7 +668,7 @@
                   <label>{{label}}<input name="casting" type="number" step="1" data-step="{{name}}" data-spell="{{../../spellPlan.id}}" value="{{value}}" placeholder="{{placeholder}}" {{#unless (eq min null)}}min="{{min}}"{{/unless}} {{#unless ../../editing}}disabled{{/unless}}></label>
                 {{/each}}
               </div>
-              <small class="gco-muted">Blank fields use sheet estimates. Enter final FP costs after reductions. Set duration to 0 to skip tracking.</small>
+              <small class="gco-muted">Enter final FP costs after reductions. Leave failed cast FP blank for manual review. Set duration to 0 to skip tracking.</small>
               {{/if}}
             {{/with}}
             {{#if uiView.showExtras}}

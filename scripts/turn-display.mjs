@@ -46,7 +46,7 @@ export function attackDetails(attack, location, roll, effects, choices) {
   if (roll) {
     parts.push(`Sheet ${attack.level}`);
     for (const [name, value] of [["location", location.penalty], ["range", roll.rangeModifier],
-      ["maneuver", roll.maneuverModifier], ["options", effects.skillModifier - (effects.volleyBonus ?? 0)],
+      ["maneuver", roll.maneuverModifier], ["options", effects.skillModifier - (effects.volleyBonus ?? 0) + (roll.restored ?? 0)],
       ["volley", effects.volleyBonus], ...(roll.adjustments?.rows ?? [])]) {
       if (value) parts.push(`${name} ${value > 0 ? "+" : "−"}${Math.abs(value)}`);
     }

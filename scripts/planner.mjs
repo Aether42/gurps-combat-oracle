@@ -2,6 +2,7 @@ import { checkpoint, online, recover, reserve, stampTurn, turnStamp } from "./tu
 import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
+import { resistanceReason, resistanceRows, requestResistance, resolveResistance, notifyResistance } from "./resistance.mjs";
 import { activeSpells, castingPlan, readCasting, spellCost, spellKey, shareTimer, timerShared } from "./spellcasting.mjs";
 import { PlanLibrary, libraryKey, capturePlan, restorePlan, presetDefaults } from "./saved-plans.mjs";
 import { installDashboard } from "./dashboard.mjs";
@@ -318,7 +319,7 @@ function forecast(model, attack, location, maneuver, measured, effects) {
   const visible = game.user.isGM || defender?.testUserPermission?.(game.user, "OBSERVER");
   const adjustments = attackModifiers({
     actor: token.actor, target: visible ? defender : null, attack, maneuver, settings, inputs,
-    localize: key => game.i18n.localize(key),
+    localize: key => game.i18n?.localize?.(key) ?? key,
     bucket: GURPS.ModifierBucket?.modifierStack?.modifierList, situational: effects?.situational,
     size: visible && settings?.autoAdd && attack.kind === "melee" ? getSizeModifier?.(token, target.token) : null
   });
@@ -453,6 +454,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       queueRun: TurnPlanner.#guard(TurnPlanner.#queueRun),
       undoResources: TurnPlanner.#guard(TurnPlanner.#undoResources),
       activeSpell: TurnPlanner.#guard(TurnPlanner.#activeSpell),
+      resistance: TurnPlanner.#guard(TurnPlanner.#resistance),
       waitAction: TurnPlanner.#guard(TurnPlanner.#waitAction),
       hold: TurnPlanner.#guard(TurnPlanner.#hold),
       planHold: TurnPlanner.#planHold,
@@ -581,6 +583,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     };
   }
   #hits = new Map();
+  #comparisons = new Map();
+
+  #compareRoll(model, label, forecast, result, event) {
+    if (!result || result.isBlind || privateRoll(event) || !Number.isFinite(forecast)) return;
+    const actual = result.finaltarget ?? result.finalTarget ?? (Number.isSafeInteger(result.rtotal)
+      && Number.isSafeInteger(result.margin) ? result.rtotal + result.margin : null);
+    if (!Number.isSafeInteger(actual)) return;
+    const previous = this.#comparisons.get(model.key);
+    const rows = previous?.turn === model.turn ? previous.rows : [];
+    rows.push({ number: rows.length + 1, label, forecast, actual, changed: actual !== forecast });
+    this.#comparisons.set(model.key, { turn: model.turn, rows });
+  }
   #defenseEdits = new Map();
   #receipts = new Map();
   #finishedTurn = new Map();
@@ -886,7 +900,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       rolled: confirmed && applied.rolled.has("roll"), spells, spell, attackEntries, attack,
       casting: spell && castingPlan(model, spell, confirmed),
       ongoing: activeSpells(model), holds: grappleState(model, game.user.isGM),
-      contests: contestRows(model), defenses, defenseRequest,
+      contests: contestRows(model), resistances: resistanceRows(model), defenses, defenseRequest,
       progress: maneuverProgress(combat, token, token.actor.system.conditions?.maneuver),
       concentrationId: pendingConcentration(combat, token)?.id,
       injury: injuryView(model, this.#advanced), effects: this.#onTurn(model) ? effectRows(token.actor, combat) : []
@@ -1309,7 +1323,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       checklist, holds: facts.holds,
-      feintAdjustment: pendingFeint(model), contests, contestEditing: this.#canRollDefense(model), request,
+      resistances: facts.resistances, feintAdjustment: pendingFeint(model), contests, contestEditing: this.#canRollDefense(model), request,
+      comparisons: advanced && this.#comparisons.get(key)?.turn === turn && this.#comparisons.get(key).rows,
       defenses: facts.defenses, canResolveDamage: damageReview?.reaction ? !game.paused && this.#canRollDefense(model) : canExecute,
       defenseRequest, requestDefense: draft.requestDefense, defenseHint: attackPlan && requestReason(model),
       queue: showQueue && queue, canExecute,
@@ -1408,7 +1423,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!spell || event.target.dataset.spell !== spell.id) return;
         const id = spellKey(spell);
         const { casting } = model.draft;
-        const edits = { ...casting.overrides[id], [event.target.dataset.step]: number(value) };
+        const field = event.target.dataset.step;
+        const edits = { ...casting.overrides[id], [field]: field === "resistance" ? value : number(value) };
         this.#update({ casting: readCasting({ ...casting, overrides: { ...casting.overrides, [id]: edits } }) });
         return;
       }
@@ -2522,7 +2538,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (spell && model.draft.spellTargetId && !target) return "Choose a visible spell target or clear the saved target.";
     if (spell) {
       const cast = castingPlan(model, selected, Boolean(this.#confirmedManeuver(model)));
-      const reason = cast.reason || resourceReason(cast.plan);
+      const reason = cast.reason || resourceReason(cast.plan) || resourceReason(cast.failure)
+        || (cast.resistance && resistanceReason(model));
       if (reason) return reason;
     }
     if (!spell && !target) return "Choose the opponent for your Feint.";
@@ -2598,7 +2615,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       || token.actor.system.conditions.maneuver !== CONCENTRATE || (game.paused && !game.user.isGM)
       || pendingConcentration(model.combat, token) || lostConcentration(model.combat, token)) return;
     const cast = castingPlan(model, spell, true);
-    if (cast.reason || resourceReason(cast.plan)) return;
+    if (cast.reason || resourceReason(cast.plan) || resourceReason(cast.failure)) return;
+    if (cast.resistance && (resistanceReason(live) || privateRoll(event))) {
+      return ui.notifications.warn("Choose a visible opponent and use public rolls to request resistance.");
+    }
     const mode = resourceMode();
     const previous = GURPS.lastTargetedRolls?.[token.id];
     const completion = { rolled: false };
@@ -2609,18 +2629,68 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const result = last && last !== previous && last.fromUser === game.user.id
       && [spell.label, spell.label.replace(/\[[^\]]*\]/g, "").trim()].includes(last.thing) ? last : null;
     if (success !== true && !completion.rolled && !result) return;
+    this.#compareRoll(model, spell.label, cast.skill, result, event);
     const casting = { ...draft.casting, progress: null, rolled: cast.round };
     const modeKey = game.settings.settings?.has("core.messageMode") ? "messageMode" : "rollMode";
     const hidden = !game.user.isGM && (blindroll || result?.isBlind || ["blind", "blindroll"].includes(game.settings.get("core", modeKey)));
-    if (!hidden && success === true && cast.duration) {
-      casting.active = [...casting.active, { id: foundry.utils.randomID(), label: spell.label, target: target?.name ?? "",
-        duration: cast.duration, due: cast.round + cast.duration, maintain: cast.maintain }];
-    }
+    const id = foundry.utils.randomID();
+    const timer = { id, label: spell.label, target: target?.name ?? "",
+      duration: cast.duration, due: cast.round + cast.duration, maintain: cast.maintain };
+    if (!hidden && success === true && cast.duration && !cast.resistance) casting.active = [...casting.active, timer];
     this.#drafts.update(key, { casting });
     dashboard?.refresh();
-    if (hidden || success !== true || cast.cost == null) {
+    if (cast.resistance && success === true) {
+      const current = this.#selection();
+      let sent = false;
+      try {
+        if (result && !result.isBlind && !hidden && !privateRoll(event) && current.key === key && current.turn === model.turn
+          && current.target?.token === target?.token && !game.paused && current.combatant.isOwner) {
+          sent = await requestResistance(current, id, cast.resistance, result.margin);
+        }
+      } catch (error) {
+        console.warn("GCO | Resistance request failed", error);
+      }
+      if (sent) {
+        this.#drafts.update(key, { casting: { ...casting, requestId: id, pending: cast.duration ? timer : null } });
+        this.#focusSection = "resistance";
+      }
+      if (!sent) ui.notifications.warn("Resolve resistance and duration at the table. No timer started.");
+    }
+    if (!hidden && success === false && cast.failure && result && !result.isBlind && !result.isCritFailure) {
+      await this.#recordCosts(model, cast.failure, mode);
+    } else if (hidden || success !== true || cast.cost == null) {
       ui.notifications.warn("Spell rolled. Resolve this outcome and any FP cost at the table.");
     } else if (!result?.isCritSuccess) await this.#recordCosts(model, cast.plan, mode);
+  }
+
+  static async #resistance(event, button) {
+    const model = this.#selection();
+    if (!this.#canRollDefense(model)) return;
+    const live = () => {
+      const current = this.#selection();
+      if (current.turn === model.turn && current.token === model.token && current.combat.active
+        && current.combat.started && (!game.paused || game.user.isGM)) return current;
+    };
+    const { id, operation } = button.dataset;
+    const score = operation === "roll" ? Number(button.closest(".gco-resistance").querySelector("input").value) : null;
+    this.#busy = "Resolving resistance…";
+    try {
+      const result = await resolveResistance(live, button.dataset, score, event);
+      if (!result) return ui.notifications.warn("Check the request, public roll mode and effective resistance score.");
+      const casting = model.draft.casting;
+      if (["applied", "resisted", "cancelled"].includes(result) && casting.requestId === id) {
+        const start = result === "applied" && casting.pending?.id === id;
+        const active = start ? [...casting.active, casting.pending] : casting.active;
+        this.#drafts.update(model.key, { casting: { ...casting, active, requestId: null, pending: null } });
+        if (start) this.#focusSection = "ongoing";
+      }
+    } catch (error) {
+      console.warn("GCO | Resistance", error);
+      ui.notifications.warn("Review the resistance result before retrying.");
+    } finally {
+      this.#busy = null;
+      void this.render();
+    }
   }
 
   static async #activeSpell(_event, button) {
@@ -2925,6 +2995,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const result = GURPS.lastTargetedRolls?.[token.id];
         const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
         if (success === true || rolled || completion.rolled) {
+          if (rolled) this.#compareRoll(model, attack.label, roll.skill, result, event);
           if (!claim) this.#markRolled(model);
           if (feint) {
             try {
@@ -3131,6 +3202,7 @@ Hooks.once("init", () => {
       if (hook === "updateCombatant") {
         notifyWait(...args);
         notifyContest(...args);
+        notifyResistance(...args);
         notifyDefense(...args);
       }
       if (["updateToken", "moveToken", "updateCombat", "updateActor", "createActiveEffect", "updateActiveEffect"].includes(hook)) {

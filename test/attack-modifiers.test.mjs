@@ -106,3 +106,31 @@ test("sheet item tags require an exact path even when an entry shares the same p
   assert.equal(roll.skill, 17);
   assert.deepEqual(roll.handoff, {});
 });
+
+test("localized keys preserve circumstance identity and custom tags match just once", () => {
+  const roll = preview({ conditions: { usermods: ["GURPS.modifiers.darkness #custom,#hit"] },
+    localize: key => key === "GURPS.modifiers.darkness" ? "−2 obscurité" : key,
+    attack: { ...melee, modifierTags: "#custom;#rain" }, inputs: { visibility: -3 } });
+  assert.equal(roll.skill, 14);
+  assert.deepEqual(roll.adjustments.skipped, ["Light / visibility"]);
+  assert.deepEqual(roll.handoff, {});
+});
+
+test("each rapid strike forecast checks the current native provider and keeps unrelated options", () => {
+  const choices = { options: ["rapid", "telegraphic"] };
+  const first = preview({ choices, bucket: [{ modint: -3, desc: "Rapid Strike" }] });
+  assert.equal(first.skill, 17);
+  assert.equal(first.handoff.mod, "4");
+  assert.deepEqual(first.adjustments.skipped, ["Rapid Strike"]);
+  const second = preview({ choices });
+  assert.equal(second.skill, 14);
+  assert.equal(second.handoff.mod, "-2");
+});
+
+test("localized dual and off-hand adjustments suppress only their planned counterparts", () => {
+  const roll = preview({ choices: { options: ["dual", "offHand"] },
+    conditions: { usermods: ["-3 GURPS.dualWeaponAttack #melee", "-4 GURPS.offHand #hit"] },
+    localize: () => "localisé" });
+  assert.equal(roll.skill, 9);
+  assert.deepEqual(roll.handoff, {});
+});

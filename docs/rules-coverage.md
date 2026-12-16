@@ -1,18 +1,18 @@
-# GCO rules coverage · dev.36
+# GCO rules coverage · dev.37
 
 This audit follows a player from drafting a turn to resolving the result. It covers the workflows exposed by GCO and the gaps reported during play. It measures implementation against the [module guide](../README.md) and repository tests. It does not certify every GURPS rule, supplement or Game Aid configuration.
 
-**Dev.36 adds guided reviews after shared throws and takedowns and combines pending shock estimates.** Next priorities are native modifier comparisons and resisted spells.
+**Dev.37 links public resistance checks to spell timers and compares forecasts with reported Game Aid scores.** Next priority is live multiplayer reliability.
 
 ## Reading the inventory
 
 Each row describes one observable behavior. **Implemented** means that behavior is available. **Partial** means one or more steps still need assistance. **Missing** identifies a proposed capability with no current workflow. **Game Aid responsibility** marks an intentional integration boundary. **Intentionally manual** marks a table decision. The last two categories do not count as unfinished work.
 
-Of 39 workflows, 23 are implemented, 8 are partial, 1 is missing, 4 belong to the Game Aid or Foundry, and 3 are intentionally manual. These counts describe this inventory only.
+Of 39 workflows, 24 are implemented, 8 are partial, none are missing, 4 belong to the Game Aid or Foundry, and 3 are intentionally manual. These counts describe this inventory only.
 
 ### Planning and initiative
 
-| Workflow | Status | What happens in dev.36 |
+| Workflow | Status | What happens in dev.37 |
 |---|---|---|
 | Maneuver selection and confirmation | Implemented | Reads the active registry, applies the chosen maneuver and checks the reported result. Custom entries can lack dedicated actions. |
 | Private drafts, favorites and repeat | Implemented | Restores inputs and checks target availability. Saved plans do not replay completed rolls. |
@@ -31,12 +31,12 @@ Evidence • [Planner](../scripts/planner.mjs) · [Queue](../scripts/action-queu
 
 ### Attacks, defenses and resources
 
-| Workflow | Status | What happens in dev.36 |
+| Workflow | Status | What happens in dev.37 |
 |---|---|---|
 | Forecast and modifier handoff | Implemented | Combines sheet values, location, movement, range, choices and bucket entries. A matching tagged line counts once, and item paths match exactly. |
-| Native modifier recognition | Partial | Known labels suppress overlapping planned adjustments. Translated, custom and private modifiers still need comparison with the native dialog. **37A** |
+| Native modifier recognition | Partial | Recognizes localized keys, custom tags and overlapping attack penalties. Advanced compares reported public scores. Unrecognized labels and private modifiers require review. |
 | Attack option selection | Implemented | The registry covers Rapid Strike, Telegraphic, Deceptive, Dual-Weapon, Off-Hand, Defensive, both Committed forms, Prediction Shot, Pop-Up, Rapid Fire and five effort options. Compatibility and world settings limit combinations. |
-| Consequences across multiple rolls | Partial | The planner forecasts individual rolls. Some form restrictions, multiple hits and individual defense outcomes still need table review. **37A** |
+| Consequences across multiple rolls | Partial | The planner forecasts individual rolls. Some form restrictions, multiple hits and individual defense outcomes still need table review. |
 | Fast-Draw and Quick Ready planning | Implemented | Ordered preparation checks support cancellation, retries, manual results and per-entry progress. |
 | Readiness, linked inventory and FP | Implemented | Preview, confirm and automatic modes check balances. Undo checks the latest receipt against current values. |
 | Attack comparison | Implemented | Compares a pinned plan with the draft using available defense and armor data. Hidden details can limit the estimate. |
@@ -49,7 +49,7 @@ Evidence • [Option registry](../scripts/gurps.mjs) · [Modifiers](../scripts/a
 
 ### Contests, grappling and injury
 
-| Workflow | Status | What happens in dev.36 |
+| Workflow | Status | What happens in dev.37 |
 |---|---|---|
 | Shared contests | Implemented | Quick and Regular modes support responses, retries, ties and GM rulings. Private roll settings are rechecked before publishing dice results. |
 | Feint to defense | Implemented | Confirm a table-approved penalty for one opponent and one shared follow-up. The initiator can clear it or let it expire. |
@@ -66,23 +66,23 @@ Evidence • [Contests](../scripts/contests.mjs) · [Holds](../scripts/grapple-s
 
 ### Spells and reference material
 
-| Workflow | Status | What happens in dev.36 |
+| Workflow | Status | What happens in dev.37 |
 |---|---|---|
 | Casting and concentration | Implemented | Consecutive turns, target changes, interruptions, measured times and manual overrides feed the casting plan. |
-| Spell resistance handoff | Missing | No linked resistance request. The caster must resolve resistance separately and dismiss any inapplicable timer. **37B** |
-| Energy accounting | Partial | Recognized costs feed the FP workflow. Variable, hidden, failed or alternative energy cases need table review. **37B** |
+| Spell resistance handoff | Implemented | Public margin requests, target rolls or waivers and GM rulings feed a single caster confirmation before a timer starts. |
+| Energy accounting | Partial | Final costs and optional ordinary failure costs use the FP workflow. Hidden rolls, critical failures and alternative energy sources remain manual. |
 | Maintenance and timer sharing | Implemented | Tracks local durations, renewal, dismissal and opt-in timing flags for the GM dashboard. |
 | Spell effects and exceptions | Intentionally manual | The table decides what takes effect and how to represent it. A timer does not create a Foundry effect. |
 | Rules lookup | Implemented | Optional GRL integration links matching terms and configured references. The planner can run without GRL. |
 
-Evidence • [Casting](../scripts/spellcasting.mjs) · [Maneuver effects](../scripts/maneuver-effects.mjs) · [References](../scripts/rules-lookup.mjs) · [Spell tests](../test/spell-plan.test.mjs) · [Interruption tests](../test/maneuver-effects.test.mjs)
+Evidence • [Casting](../scripts/spellcasting.mjs) · [Resistance](../scripts/resistance.mjs) · [Maneuver effects](../scripts/maneuver-effects.mjs) · [References](../scripts/rules-lookup.mjs) · [Spell tests](../test/spell-plan.test.mjs) · [Interruption tests](../test/maneuver-effects.test.mjs)
 
 ## Prioritized backlog and acceptance checks
 
 | Order | Proposed work | Acceptance check |
 |---|---|---|
-| 37A | Compare forecast and native dialog across modifier providers | Exercise tags on and off, localized labels, custom tags, overlapping entries, cancellations and multiple rolls. Record unsupported cases explicitly. |
-| 37B | Link resisted casts to their final outcome | Keep pending and confirmed effects distinct. Test cancellation, refusal, failed casts and variable cost overrides without duplicate charges. |
+| 38A | Check multiplayer resistance and costs | Use separate caster, target and GM clients. Test waiver, GM override, reconnect, simultaneous replies and lost drafts. Verify one charge and at most one timer. |
+| 38B | Verify native roll details in live play | Compare localized tags, custom entries, hidden modifiers and multi-attack rolls against chat and the Advanced comparison. |
 | QA | Run before beta and after each shared workflow change | Follow the [three-session checklist](../README.md#three-session-multiplayer-check) in a test world. Include a refresh, permission change and initiative rollback. Compare chat, sheet balances and shared flags on all clients. |
 
 For regression testing, run `node --test` from the repository root. The fixtures exercise module logic and simulated documents. Confirm native dialog behavior, network timing and real sheet updates in Foundry separately.

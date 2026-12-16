@@ -3218,3 +3218,224 @@ test("GM shock override respects native entries and accepts only one total withi
   assert.deepEqual(queued, ["shock3"]);
   assert.equal(w.actor.system.HP.value, 8);
 });
+
+async function resistedCaster(overrides = {}) {
+  const w = await setupCaster("auto", overrides);
+  const { combat, token, guard, action, planner } = w;
+  const pc = combat.combatant;
+  const foe = { id: "foe", token: guard.document };
+  guard.document.object = guard;
+  guard.document.parent = canvas.scene;
+  guard.document.getFlag = () => undefined;
+  guard.actor.system = { conditions: {}, attributes: { WILL: { value: 12 }, HT: { value: 11 } } };
+  token.visible = true;
+  token.name = "Caster";
+  canvas.tokens.placeables.push(token);
+  combat.combatants.contents.push(foe);
+  combat.turns.push(foe);
+  for (const doc of [pc, foe]) {
+    doc.flags = {};
+    doc.getFlag = (_, key) => doc.flags[key];
+    doc.setFlag = async (_, key, value) => { doc.flags[key] = { ...doc.flags[key], ...value }; };
+    doc.unsetFlag = async (_, key) => { delete doc.flags[key]; };
+  }
+  const select = async incoming => {
+    guard.isOwner = guard.actor.isOwner = foe.isOwner = incoming;
+    token.isOwner = token.actor.isOwner = pc.isOwner = !incoming;
+    const view = await w.view();
+    planner._onRender({ ...view, target: null, selected: null }, {});
+    return view.resistances[0];
+  };
+  const respond = (row, operation, value = row.score) => action("resistance", {
+    dataset: { id: row.id, key: row.key, operation }, closest: () => ({ querySelector: () => ({ value }) })
+  });
+  foundry.dice = { Roll: class {
+    constructor(formula) { assert.equal(formula, "3d6"); }
+    async evaluate() { w.during?.(); return { total: w.total ?? 9 }; }
+  } };
+  await select(false);
+  w.adjust("resistance", "WILL");
+  w.result = { margin: 3, finaltarget: 14 };
+  return Object.assign(w, { select, respond, pc, foe });
+}
+
+test("resistance ties block effects, preserve the private timer and never recharge FP", async () => {
+  const w = await resistedCaster();
+  await w.confirm();
+  await w.cast();
+  assert.equal(w.fp.value, 5);
+  assert.equal((await w.view()).ongoing.length, 0);
+  assert.equal(w.pc.flags.spellResistance.margin, 3);
+  assert.doesNotMatch(JSON.stringify(w.pc.flags.spellResistance), /Ward|duration|maintain|cost/);
+  const request = await w.select(true);
+  assert.equal(request.score, 12);
+  await w.respond(request, "roll");
+  await w.respond(request, "waive");
+  const result = await w.select(false);
+  assert.equal(result.result, "resisted");
+  await w.respond(result, "finish");
+  assert.equal((await w.view()).ongoing.length, 0);
+  assert.equal(w.fp.value, 5);
+  assert.equal(w.pc.flags.spellResistance, undefined);
+});
+
+test("a failed resistance starts exactly one local timer at the original cast round", async () => {
+  const w = await resistedCaster({ cost: "Variable" });
+  w.adjust("cost", "2");
+  w.adjust("resistance", "HT");
+  await w.confirm();
+  await w.cast();
+  const request = await w.select(true);
+  assert.equal(request.score, 11);
+  w.total = 14;
+  await w.respond(request, "roll");
+  w.combat.round++;
+  const result = await w.select(false);
+  assert.equal(result.result, "applied");
+  await w.respond(result, "finish");
+  await w.respond(result, "finish");
+  const view = await w.view();
+  assert.equal(view.ongoing.length, 1);
+  assert.equal(view.ongoing[0].due, 3);
+  assert.equal(w.fp.value, 6);
+});
+
+test("a waiver permits the spell, GM decisions invalidate stale confirmations and reset to the reply", async () => {
+  const w = await resistedCaster();
+  await w.confirm();
+  await w.cast();
+  await w.respond(await w.select(true), "waive");
+  const original = await w.select(false);
+  assert.equal(original.result, "applied");
+  await w.respond(original, "resisted");
+  assert.equal((await w.select(false)).result, "applied");
+  game.user.isGM = true;
+  await w.respond(original, "resisted");
+  await w.respond(original, "finish");
+  const revised = await w.select(false);
+  assert.equal(revised.result, "resisted");
+  await w.respond(revised, "reset");
+  assert.equal((await w.select(false)).result, "applied");
+  assert.equal(w.fp.value, 5);
+});
+
+test("private and canceled casts publish nothing, stale replies and canceled requests never activate timers", async () => {
+  const w = await resistedCaster();
+  await w.confirm();
+  game.keyboard = { isModifierActive: () => true };
+  await w.cast();
+  assert.equal(w.rolls.length, 0);
+  game.keyboard = null;
+  w.cancel = true;
+  await w.cast();
+  assert.equal(w.pc.flags.spellResistance, undefined);
+  assert.equal(w.fp.value, 8);
+  w.cancel = false;
+  await w.cast();
+  const request = await w.select(true);
+  w.during = () => { w.pc.hidden = true; };
+  await w.respond(request, "roll");
+  assert.equal(w.foe.flags.resist_pc, undefined);
+  w.pc.hidden = false;
+  const caster = await w.select(false);
+  await w.respond(caster, "cancel");
+  assert.equal((await w.view()).ongoing.length, 0);
+  assert.equal(w.fp.value, 5);
+});
+
+test("failed casts use only an explicit failure cost once and never request resistance", async () => {
+  const w = await resistedCaster();
+  w.adjust("failure", "1");
+  w.fail = true;
+  await w.confirm();
+  await w.cast();
+  await w.cast();
+  assert.equal(w.fp.value, 7);
+  assert.equal(w.pc.flags.spellResistance, undefined);
+  assert.equal((await w.view()).ongoing.length, 0);
+});
+
+test("Advanced compares completed public rolls with the current turn forecast only", async () => {
+  const w = await resistedCaster();
+  w.action("jump", { dataset: { id: "spell", view: "advanced" } });
+  await w.confirm();
+  await w.cast();
+  assert.deepEqual((await w.view()).comparisons, [{ number: 1, label: "Ward", forecast: 15, actual: 14, changed: true }]);
+  w.combat.round++;
+  assert.equal((await w.view()).comparisons, false);
+});
+
+test("only the original local draft can confirm a timer, including after reload", async () => {
+  const { readCasting } = await import("../scripts/spellcasting.mjs");
+  const { resistanceRows, resolveResistance } = await import("../scripts/resistance.mjs");
+  const w = await resistedCaster();
+  let draft;
+  localStorage.setItem = (key, value) => {
+    if (key.endsWith(":combat:pc")) draft = JSON.parse(value);
+  };
+  await w.confirm();
+  await w.cast();
+  await w.respond(await w.select(true), "waive");
+  const answered = await w.select(false);
+  const model = { combat: w.combat, combatant: w.pc, token: w.token, targets: [{ token: w.guard }] };
+  const other = resistanceRows(model)[0];
+  assert.equal(other.finish, false);
+  assert.equal(await resolveResistance(() => model, { ...answered, operation: "finish" }), undefined);
+  model.draft = { casting: readCasting(draft.casting) };
+  assert.equal(model.draft.casting.pending.id, answered.id);
+  assert.ok(resistanceRows(model)[0].finish);
+  w.guard.id = "replacement";
+  const stale = resistanceRows(model)[0];
+  assert.equal(stale.result, "unavailable");
+  assert.equal(stale.finish, false);
+});
+
+test("a blind or unrecognized cast result never posts a margin or starts a resisted timer", async () => {
+  for (const result of [{ isBlind: true, margin: 5 }, {}]) {
+    const w = await resistedCaster();
+    w.result = result;
+    await w.confirm();
+    await w.cast();
+    assert.equal(w.pc.flags.spellResistance, undefined);
+    assert.equal((await w.view()).ongoing.length, 0);
+  }
+});
+
+test("failure costs respect canceled, critical and declined rolls", async () => {
+  const w = await resistedCaster();
+  w.adjust("failure", "1");
+  w.fail = true;
+  w.result = { isCritFailure: true };
+  await w.confirm();
+  w.cancel = true;
+  await w.cast();
+  assert.equal(w.fp.value, 8);
+  w.cancel = false;
+  await w.cast();
+  assert.equal(w.fp.value, 8);
+  const manual = await setupCaster("confirm");
+  manual.adjust("failure", "2");
+  manual.approve = false;
+  manual.fail = true;
+  await manual.confirm();
+  await manual.cast();
+  assert.equal(manual.fp.value, 8);
+});
+
+test("Advanced records distinct native targets for both attacks around a shared defense", async () => {
+  const w = await setupDefense();
+  w.change("add");
+  w.edit("", "requestDefense", false);
+  w.change("add");
+  w.change("condition", 1, "failure");
+  w.attackResult = { finaltarget: 13 };
+  await w.confirm();
+  const request = await w.view(true);
+  await w.defend("dodge", request.id);
+  await w.view(false);
+  w.attackResult = { rtotal: 9, margin: 2 };
+  await w.run("resume", 0);
+  w.action("jump", { dataset: { id: "queue", view: "advanced" } });
+  const { comparisons } = await w.planner._prepareContext();
+  assert.deepEqual(comparisons.map(row => [row.number, row.actual]), [[1, 13], [2, 11]]);
+});

@@ -15,25 +15,37 @@ function energy(value) {
   return match && whole(Number(match[1])) ? Number(match[1]) : null;
 }
 
+function readTimer(item) {
+  if (!text(item?.id) || !text(item.label) || !positive(item.duration)
+    || !whole(item.due) || !(item.maintain === null || whole(item.maintain))) return;
+  return { id: item.id, label: item.label, duration: item.duration, due: item.due,
+    maintain: item.maintain, target: typeof item.target === "string" ? item.target : "" };
+}
+
 export function readCasting(data) {
   const casting = { overrides: {}, active: [], progress: null, rolled: null };
   if (!data || typeof data !== "object") return casting;
   for (const [key, input] of Object.entries(data.overrides ?? {})) {
     if (!key.startsWith("[") || !input) continue;
-    casting.overrides[key] = Object.fromEntries(["turns", "cost", "maintain", "duration", "saving", "modifier", "penalty"]
+    casting.overrides[key] = Object.fromEntries(["turns", "cost", "failure", "maintain", "duration", "saving", "modifier", "penalty"]
       .filter(id => id === "modifier" ? Number.isSafeInteger(input[id]) : id === "turns" ? positive(input[id]) : whole(input[id]))
       .map(id => [id, input[id]]));
+    if (["WILL", "HT", "custom"].includes(input.resistance)) casting.overrides[key].resistance = input.resistance;
   }
   const p = data.progress;
   if (text(p?.key) && whole(p.round) && positive(p.count)) casting.progress = { key: p.key, round: p.round, count: p.count };
   if (whole(data.rolled)) casting.rolled = data.rolled;
   const ids = new Set();
   for (const item of Array.isArray(data.active) ? data.active : []) {
-    if (!text(item?.id) || ids.has(item.id) || !text(item.label) || !positive(item.duration)
-      || !whole(item.due) || !(item.maintain === null || whole(item.maintain))) continue;
+    const timer = readTimer(item);
+    if (!timer || ids.has(item.id)) continue;
     ids.add(item.id);
-    casting.active.push({ id: item.id, label: item.label, duration: item.duration, due: item.due,
-      maintain: item.maintain, target: typeof item.target === "string" ? item.target : "" });
+    casting.active.push(timer);
+  }
+  if (text(data.requestId)) casting.requestId = data.requestId;
+  if (data.pending?.id && data.pending.id === casting.requestId) {
+    const timer = readTimer(data.pending);
+    if (timer && !ids.has(timer.id)) casting.pending = timer;
   }
   return casting;
 }
@@ -111,13 +123,16 @@ export function castingPlan(model, spell, confirmed) {
   const remaining = turns == null ? null : Math.max(0, turns - count);
   const spent = rolled === combat.round;
   const plan = spellCost(token.actor, spell.label, cost);
+  const failure = input.failure == null ? null : spellCost(token.actor, spell.label + " (failure)", input.failure);
   const fields = [
     ["turns", "Casting turns", turns], ["cost", "Final FP", cost], ["duration", "Duration (turns)", duration],
     ["maintain", "Maintain FP", maintain], ["saving", "Skill saving", saving],
-    ["penalty", "Active penalty", penalty], ["modifier", "Other modifier", 0]
+    ["penalty", "Active penalty", penalty], ["modifier", "Other modifier", 0], ["failure", "Failed cast FP", null]
   ].map(([name, label, fallback]) => ({ name, label, value: input[name] ?? "", placeholder: fallback ?? "Manual",
     min: name === "turns" ? 1 : name === "modifier" ? null : 0 }));
   return { id, key, fields, turns, duration, cost, maintain, saving, penalty, modifier, plan, count, remaining, spent,
+    resistance: input.resistance, failure,
+    sheetResistance: spell.details?.find(detail => detail.label === "Resistance")?.value,
     skill: spell.level ? spell.level + modifier : null, round: combat.round,
     progressLabel: turns ? `Concentrate · ${Math.min(count, turns)} of ${turns} turn${turns === 1 ? "" : "s"}` : "Check casting time manually",
     reason: spent ? "Spell already rolled this turn." : remaining ? `${remaining} more Concentrate turn${remaining === 1 ? "" : "s"} needed.` : "" };

@@ -46,6 +46,9 @@ export function turnChecklist(model, facts, handled = new Set()) {
   for (const row of facts.defenses ?? [defenseRequest]) {
     if (row?.pending) add("defense", row.status, row.name, row.id);
   }
+  for (const row of facts.resistances ?? []) {
+    if (!row.incoming || row.respond) add("resistance", "Spell resistance", row.status, row.key);
+  }
   for (const row of contests) {
     if (row.review) add("contests", row.label, row.review, row.key);
     if (row.result === "pending" || row.repeat) add("contests", row.label, row.verdict, row.id);

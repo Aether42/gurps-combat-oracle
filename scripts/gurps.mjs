@@ -182,6 +182,7 @@ export function attackOptionEffects(actor, attack, maneuver, choices) {
     + (has("committedDetermined") ? 2 : 0) - (committed && choices.committedStep ? 2 : 0);
   return {
     reason, attacks, rapid, dual, rapidPenalty, fpCost, mighty, mastery, volleyBonus, shots,
+    penalties: { "Rapid Strike": rapidPenalty, "Dual-Weapon Attack": dual ? 4 - choices.dualTraining : 0, "Off hand": offHand ? 4 : 0 },
     situational: choices.situational ?? 0,
     circumstances: choices.circumstances,
     fpAvailable: number(actor?.system?.FP?.value),
@@ -398,13 +399,16 @@ export function attackRollPreview(attack, location, maneuver, rangeModifier, eff
     maneuverModifier = -Math.max(2, Math.abs(attack.bulk));
   }
   const cap = Math.min(moving && attack.kind === "melee" ? 9 : Infinity, adjustments.cap ?? Infinity);
-  const base = attack.level + location.penalty + rangeModifier + maneuverModifier + (adjustments.total ?? 0);
+  const overlaps = Object.keys(effects.penalties ?? {}).filter(name => effects.penalties[name] && adjustments.nativeOptions?.has(name));
+  const restored = overlaps.reduce((sum, name) => sum + effects.penalties[name], 0);
+  if (overlaps.length) adjustments = { ...adjustments, skipped: [...adjustments.skipped, ...overlaps] };
+  const base = attack.level + location.penalty + rangeModifier + maneuverModifier + (adjustments.total ?? 0) + restored;
   const skill = Math.min(cap, base + (effects.skillModifier ?? 0));
   const criticalSkill = Math.min(cap, base + (effects.criticalSkillModifier ?? 0));
   if (effects.minimumSkill && skill < effects.minimumSkill) return null;
   const criticalLimit = criticalSkill >= 16 ? 6 : criticalSkill >= 15 ? 5 : 4;
   return {
-    skill, adjustments, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
+    skill, adjustments, restored, chance: attackChance(skill), criticalChance: skill < 3 ? 0 : attackChance(criticalLimit),
     defenseBonus: effects.defenseBonus ?? 0, dodgeBonus: effects.dodgeBonus ?? 0, rangeModifier, maneuverModifier, cap
   };
 }
