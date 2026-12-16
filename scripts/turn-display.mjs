@@ -1,5 +1,36 @@
 import { ATTACK_OPTIONS } from "./gurps.mjs";
 
+// Keep all live facts for validation and end-turn checks, even when Basic
+// displays only one group of requests. Include off-turn decisions here too.
+export function reviewGroups(facts, focus, selected) {
+  const { injury, defenses, resistances, contests } = facts;
+  const groups = [];
+  function group(id, label, rows, needsAction) {
+    if (!rows.length) return;
+    const pending = rows.filter(needsAction).length;
+    groups.push({ id, label, pending, count: rows.length });
+  }
+  group("defense", "Defense", defenses, row => row.canReply);
+  group("resistance", "Resistance", resistances, row => row.respond || row.finish);
+  group("injury", "Injury", injury ? [injury] : [], row => row.hit || row.check || row.clearStun);
+  group("contests", "Contests", contests, row => row.canReply || row.repeat || row.review || row.hold || row.canConfirmFeint);
+  const first = groups.find(row => row.pending) ?? groups[0];
+  const active = groups.find(row => row.id === focus) ?? groups.find(row => row.id === selected) ?? first;
+  const tabs = groups.map(row => ({ ...row, selected: row === active }));
+  return { active: active?.id, tabs: tabs.length > 1 && tabs, sections: groups.map(row => row.id) };
+}
+
+export function optionGroups(options) {
+  const sections = new Map();
+  for (const option of options) {
+    const title = option.effort ? "Extra effort" : option.form ? "Attack form"
+      : ["rapid", "dual", "offHand", "rapidFire"].includes(option.id) ? "Multiple attacks and hands" : "Attack techniques";
+    if (!sections.has(title)) sections.set(title, []);
+    sections.get(title).push(option);
+  }
+  return Array.from(sections, ([title, items]) => ({ title, items }));
+}
+
 export function planNavigation({ selected, targetPlan, target, attackPlan, attack, location, spellPlan,
   feintSkills, postures, special, showMove, moved, invalidOptions, prep, grapple }) {
   const steps = [];

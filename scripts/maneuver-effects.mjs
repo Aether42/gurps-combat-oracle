@@ -19,9 +19,9 @@ export function isActiveDefense(action, formula) {
   return /^(?:(?:dodge|parry|block)(?:\s*[+-]\d+)?|[pb]:"[^"]+")$/i.test(otf ?? "");
 }
 
-function turnContext(combat, token) {
+function turnContext(combat, token, initiativeIndex) {
   if (!combat?.started) return null;
-  const index = combat.turns.findIndex(combatant => combatant.token === token.document);
+  const index = initiativeIndex ?? combat.turns.findIndex(combatant => combatant.token === token.document);
   if (index < 0) return null;
   return Math.max(0, combat.round - (index > combat.turn ? 1 : 0));
 }
@@ -108,10 +108,10 @@ export async function rollConcentrationCheck(combat, token) {
   if (next) afterRollDialog(() => void rollConcentrationCheck(combat, token));
 }
 
-export function maneuverProgress(combat, token, maneuver) {
+export function maneuverProgress(combat, token, maneuver, initiativeIndex) {
   const actions = token.document.getFlag("gurps", "tokenActions") ?? {};
   const interrupted = encounterFlag(token, FLAG, combat);
-  const round = turnContext(combat, token);
+  const round = turnContext(combat, token, initiativeIndex);
   const aimBonus = Math.max(0, ...Object.values(actions.currentAim ?? {}).map(entry => Number(entry.aimBonus) || 0));
   const rows = [];
   if (aimBonus || aimManeuvers.has(maneuver)) rows.push({ label: "Aim", value: aimBonus ? `+${aimBonus} best weapon bonus` : "No bonus yet" });
@@ -123,7 +123,7 @@ export function maneuverProgress(combat, token, maneuver) {
   return {
     rows, pending: Boolean(pendingConcentration(combat, token)),
     aimLost: round !== null && interrupted?.aim === round,
-    concentrationLost: lostConcentration(combat, token)
+    concentrationLost: round !== null && interrupted?.concentrate === round
   };
 }
 

@@ -377,3 +377,12 @@
   .gco-basic .gco-footer > .gco-link { flex: 1 0 100%; }
   .gco-basic .gco-more { padding-inline: 6px; }
 }
+
+.gco-planner .gco-reviews { display: flex; flex-wrap: wrap; gap: 5px; }
+.gco-planner .gco-reviews button { flex: 1 1 auto; min-width: 0; padding: 5px 8px; font-size: 13px; }
+.gco-planner .gco-reviews [aria-pressed=true] { color: var(--gco-accent); border-color: currentColor; background: #493524; }
+.gco-reviews b { border-radius: 12px; padding: 1px 6px; background: var(--gco-accent); color: #201710; }
+.gco-planner .gco-group-heading { margin: 6px 0 2px; color: var(--gco-accent); font-size: 13px; font-weight: bold; }
+.gco-planner .gco-option-choice { min-width: 0; overflow-wrap: anywhere; }
+.gco-planner .gco-queue-progress { width: 100%; height: 7px; accent-color: var(--gco-accent); }
+.gco-actions .gco-prep-step[aria-current=step] { border-inline-start: 3px solid var(--gco-accent); padding-inline-start: 8px; }

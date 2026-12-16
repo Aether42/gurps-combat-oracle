@@ -385,3 +385,28 @@ test("a lease survives a long dialog, stops renewing after ownership loss and le
   });
   assert.equal(doc.getFlag("", "actionLease").id, "replacement");
 });
+
+test("large dashboards defer quiet details, avoid per-row turn scans and keep offline owners first in attention", () => {
+  const combat = roster();
+  const [, target, , scout] = combat.turns;
+  for (let i = 6; i < 50; i++) {
+    const doc = { ...scout, id: "c" + i, flags: {}, getFlag: () => undefined };
+    doc.token = { ...scout.token, object: { ...scout.token.object, id: "t" + i } };
+    combat.turns.push(doc);
+  }
+  game.users = [game.user];
+  target.actor.testUserPermission = () => false;
+  Object.defineProperty(target.actor.system, "hitlocations", { get: () => assert.fail("dashboard requested sheet locations") });
+  combat.turns.findIndex = () => assert.fail("scanned turn order");
+  let timers = 0;
+  const result = dashboardData(combat, true, false, () => { timers++; return []; }, new Set());
+  assert.equal(timers, 50);
+  assert.equal(result.rows[0].id, combat.combatant.id);
+  assert.ok(result.compact && result.rows[3].foldable);
+  assert.equal(result.rows[3].details.length, 0);
+  const open = dashboardData(combat, true, false, null, new Set([scout.id]));
+  assert.ok(open.rows[3].details.some(row => row.label === "Holding"));
+  const filtered = dashboardData(combat, false, true);
+  assert.equal(filtered.rows[0].id, target.id);
+  assert.equal(filtered.pending, result.pending);
+});

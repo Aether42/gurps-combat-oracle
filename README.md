@@ -11,11 +11,13 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.38
+## First turn in dev.39
 
-See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.39.
+See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.40.
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
+
+When several decisions are pending, **Basic** groups defenses, spell resistance, injuries and contests above the plan. Select a group to switch between them. **Advanced** shows all pending decisions together and groups attack options by purpose. Follow the progress indicator during execution. Collapsing the queue keeps the next step visible and skips previews for later steps. Confirmation still reviews the full plan.
 
 Hover over a token and press **T** (or your Foundry targeting shortcut) to set the current draft target. Opening the planner with one eligible target fills an empty target slot. A saved target stays in place until you change it. With multiple targets selected, the planner waits until one remains. Untargeting a linked token clears that draft selection. Queued rolls keep their own targets.
 
@@ -300,6 +302,7 @@ GRL 0.5.13 registers a `rulesSearch` sidebar tab and has no public search API. T
 Open **GCO · Combat dashboard** in the active Combat Tracker header or under **Token Controls**. This separate GM window follows the active encounter. It can stay open alongside the turn planner.
 
 - **Basic** lists combatants in initiative order with HP, FP, maneuver, posture, conditions and readiness. **Needs attention** filters to combatants with pending checks, reactions, shared requests or spell upkeep. The number counts combatants, so a defense request can highlight both participants. **Unready** means the player has not marked Ready. It says nothing about their draft.
+- **Needs attention** puts unavailable owners first, followed by the active combatant. Repeated alerts show a count. With 12 or more combatants the dashboard uses compact spacing. In Advanced, use **Details** to expand an inactive combatant without alerts. The dashboard remembers expanded rows for that encounter.
 - **Player offline** means no connected player currently owns the actor. The dashboard flags offline participants with pending work. In Advanced, review **Confirmed turn** and **Action in progress** before intervening.
 - **Select** controls the token on the current scene. **Sheet** opens its actor. **Planner** controls the token and opens your own plan for it. **Review** jumps to the applicable injury or concentration controls. For tokens on another scene, only available actor and encounter data are shown.
 - **Advanced** shows active effects and available modifier details, maneuver progress, spell timers, grapples, pins, locks and control points. The GM can update readiness and physical stun, approve or reset a Wait, rule on a defense, contest or resisted spell, and adjust holds. Contest **Source** means the combatant whose row contains the controls. Use **Clear ruling** to return to the recorded rolls. These controls change the encounter or actor for everyone.

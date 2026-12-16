@@ -52,6 +52,7 @@ export function readCasting(data) {
 
 // Durations tick at the caster's initiative, including when viewing another turn.
 function timers(combat, combatant, items) {
+  if (!items.length) return [];
   const clock = combat.round - (combat.turns.indexOf(combatant) > combat.turn ? 1 : 0);
   return items.map(item => {
     const left = item.due - clock;

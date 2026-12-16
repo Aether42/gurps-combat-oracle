@@ -51,7 +51,7 @@ function existingShock(token, round, shockRound) {
     ...(history?.[round]?.nextTurnEffects ?? [])].find(shockId);
 }
 
-export function injuryView({ combat, combatant, token }, advanced = false) {
+export function injuryView({ combat, combatant, token }, advanced = false, initiativeIndex) {
   const setting = mode();
   const actor = token.actor;
   const hp = actor.system.HP;
@@ -68,7 +68,7 @@ export function injuryView({ combat, combatant, token }, advanced = false) {
   const [id, hit] = hits[0] ?? [];
   // Game Aid newTurn(R) consumes effects from R-1, even before this
   // combatant's first turn of the round. Never carry a late click forward.
-  const index = combat.turns.findIndex(entry => entry.id === combatant.id);
+  const index = initiativeIndex ?? combat.turns.findIndex(entry => entry.id === combatant.id);
   const shockRound = index > combat.turn ? Math.max(0, combat.round - 1) : combat.round;
   const current = existingShock(token, combat.round, shockRound);
   const view = { setting: INJURY_MODES[setting], advanced, stunned, prone, out, low, turn,

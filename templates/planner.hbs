@@ -162,7 +162,7 @@
           {{/if}}
         </section>
       {{else if next}}
-        {{#unless (eq next.section "injury")}}
+        {{#unless ../reviews.coversNext}}
           <div class="gco-next-check" role="status">
             {{#if next.section}}<button type="button" class="gco-link" data-action="jump" data-id="{{next.section}}">{{next.label}} →</button>
             {{else}}<strong>{{next.label}}</strong>{{/if}}
@@ -172,7 +172,16 @@
       {{/if}}
     {{/with}}
 
-    {{#with injury}}
+    {{#if reviews.tabs}}
+      <nav class="gco-reviews" data-section="reviews" aria-label="Combat decisions" tabindex="-1">
+        {{#each reviews.tabs}}
+          <button type="button" data-action="jump" data-review="true" data-id="{{id}}" aria-pressed="{{#if selected}}true{{else}}false{{/if}}">
+            {{label}}{{#if pending}} <b aria-label="{{pending}} awaiting action">{{pending}}</b>{{/if}}
+          </button>
+        {{/each}}
+      </nav>
+    {{/if}}
+    {{#with reviewPanels.injury}}
       <section class="gco-prep gco-injury" data-section="injury" tabindex="-1" aria-label="Injury review" data-key="{{key}}">
         <div class="gco-queue-row"><h3>{{title}}</h3><strong>{{hp}} / {{max}} HP</strong></div>
         {{#if hit}}
@@ -191,7 +200,7 @@
           <small class="gco-muted">{{setting}} · Basic Set pp. 419–420, 423</small>
           {{#if hit}}
             <small>{{hit.before}} → {{hit.after}} HP · Major if over {{threshold}} in one hit. Shock per {{divisor}} lost per hit, combined up to −4.</small>
-            {{#if more}}<details><summary>Pending injuries</summary>
+            {{#if more}}<details data-disclosure="injuries-{{id}}"><summary>Pending injuries</summary>
               {{#each pending}}
                 <div class="gco-action-row">
                   <span>Round {{round}} · {{before}} → {{after}} HP · {{location}} {{#if handled}}Shock reviewed{{else}}Shock −{{shock}}{{/if}}</span>
@@ -271,7 +280,7 @@
         <small class="gco-muted">Expires at your next turn. {{#if shared}}A public hit requests defense and opens damage review if it lands.{{else}}Resolve defense and damage separately.{{/if}}</small>
       </section>
     {{/with}}
-    {{#each defenses}}
+    {{#each reviewPanels.defenses}}
       <section class="gco-grapple gco-defense" data-section="defense" aria-label="Active defense" tabindex="-1">
         <h3>{{#if reaction}}Wait · {{/if}}{{#if incoming}}Incoming attack{{else}}Active defense{{/if}}</h3>
         {{#if unavailable}}<p>Opponent unavailable.</p>{{else}}
@@ -341,7 +350,7 @@
         <small>Check the chat roll for changes made in the native dialog.</small>
       </details>
     {{/if}}
-    {{#if resistances}}
+    {{#if reviewPanels.resistances}}
       <section class="gco-grapple" data-section="resistance" aria-label="Spell resistance" tabindex="-1">
         <h3>Spell resistance</h3>
         {{#each resistances}}
@@ -359,7 +368,7 @@
               {{/if}}
               {{#if ../advanced}}<small>A successful resistance wins ties. Check special limits and critical results with the GM.</small>{{/if}}
               {{#if gm}}
-                <details><summary>GM ruling</summary><div class="gco-action-row">
+                <details data-disclosure="resistance-{{id}}"><summary>GM ruling</summary><div class="gco-action-row">
                   {{> resistButton op="applied" text="Spell succeeds"}}
                   {{> resistButton op="resisted" text="Resisted"}}
                   {{#if ruling}}{{> resistButton op="reset" text="Clear ruling"}}{{/if}}
@@ -372,7 +381,7 @@
                   {{#unless finish}}{{> resistButton op="cancel" text="Close without effect"}}{{/unless}}
                 {{else}}
                   <small>Confirm on the original caster’s client to activate a planned timer.</small>
-                  {{#if canClear}}<details><summary>Lost caster draft</summary>{{> resistButton op="cancel" text="Close without effect"}}</details>{{/if}}
+                  {{#if canClear}}<details data-disclosure="lost-{{id}}"><summary>Lost caster draft</summary>{{> resistButton op="cancel" text="Close without effect"}}</details>{{/if}}
                 {{/if}}
               {{/unless}}
             {{/if}}
@@ -380,7 +389,7 @@
         {{/each}}
       </section>
     {{/if}}
-    {{#if contests.length}}
+    {{#if reviewPanels.contests.length}}
       <section class="gco-grapple" data-section="contests" aria-label="Contests" tabindex="-1">
         <h3>Contests</h3>
         {{#each contests}}
@@ -394,7 +403,7 @@
               {{#if ../contestEditing}}
                 {{#if recorded}}
                   <small>{{recorded}} · A new ruling leaves earlier changes in place.</small>
-                  {{#if correction}}<details><summary>GM correction</summary>
+                  {{#if correction}}<details data-disclosure="correction-{{id}}"><summary>GM correction</summary>
                     <small>Correct posture on the sheet or CP in active holds. Reopening only resets this decision.</small>
                     {{> outcomeButton op="reopen" text="Reopen decision"}}
                   </details>{{/if}}
@@ -957,6 +966,10 @@
           {{#if advanced}}{{> panelButton label="Action queue" panel="queue" open=panels.queue}}{{else}}<h3>Action queue</h3>{{/if}}
           <span class="gco-muted">{{#if queue.active}}{{queue.done}} of {{queue.rows.length}} resolved{{else if queue.rows.length}}{{queue.rows.length}} planned{{else}}Optional{{/if}}</span>
         </div>
+        {{#if queue.active}}
+          <progress class="gco-queue-progress" aria-label="Queue steps resolved" max="{{queue.rows.length}}" value="{{queue.done}}"></progress>
+          {{#unless panels.queue}}{{#if queue.next}}<small><b>Step {{queue.next.number}}</b> · {{queue.next.description}}</small>{{/if}}{{/unless}}
+        {{/if}}
         {{#if panels.queue}}
         {{#if queue.other}}
           <small>Queue saved for {{queue.other}}. Switch back to use it or clear it to start another.</small>
@@ -967,10 +980,11 @@
             {{#if grapple}}<button type="button" data-action="queueEdit" data-operation="add" {{#unless queue.canAdd}}disabled{{/unless}}>Add {{grapple.label}}</button>{{/if}}
             {{#if queue.copies}}<button type="button" data-action="queueEdit" data-operation="fill">Add × {{queue.copies}}</button>{{/if}}
           </div>
+          {{#if queue.addHint}}<small class="gco-missing">{{queue.addHint}}</small>{{/if}}
           {{#if queue.rows.length}}
             <small>Only listed steps run. Load a step, edit the draft, then choose Replace. Check your allowed attacks with the GM.</small>
           {{else if feintSkills}}<small>Choose a shared contest for Feint. Add it before any follow-up.</small>
-          {{else}}<small>Choose a target and check, then add each roll in order.</small>{{/if}}
+          {{else unless queue.addHint}}<small>Add each roll in order.</small>{{/if}}
         {{/if}}
         {{#each queue.rows}}
           <div class="gco-prep-step" {{#if current}}aria-current="step"{{/if}}>
@@ -1016,6 +1030,7 @@
       <fieldset class="gco-attack-options" data-section="options">
         <legend>{{> panelButton label="Attack options" panel="options" open=panels.options}}</legend>
         {{#if panels.options}}
+        <h4 class="gco-group-heading">Situational modifiers</h4>
         <div class="gco-compare-inputs">
           {{#each comparison.circumstances}}
             <label>{{label}}<input type="number" {{#if speed}}min="0" step="any"{{else}}step="1"{{/if}} name="circumstance" data-step="{{id}}" value="{{value}}" placeholder="0" {{#unless ../editing}}disabled{{/unless}}></label>
@@ -1023,14 +1038,17 @@
           <label>Other skill modifier <input type="number" step="1" name="situational" value="{{comparison.situational}}" {{#unless editing}}disabled{{/unless}}></label>
         </div>
         <p class="gco-muted">Use signed modifiers except for speed. Check the forecast for Game Aid entries. Other always adds to the total.</p>
+        {{#each comparison.groups}}
+        <h4 class="gco-group-heading">{{title}}</h4>
         <div class="gco-option-choices">
-          {{#each comparison.options}}
+          {{#each items}}
             <div class="gco-option-choice" data-tooltip="{{#if reason}}{{reason}}{{else}}{{note}}{{/if}}">
-              <input id="gco-option-{{id}}" type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless ../editing}}disabled{{/unless}}{{/if}}>
-              <span>{{#if term.id}}{{> gcoTerm term}}{{else}}<label for="gco-option-{{id}}">{{label}}</label>{{/if}}{{#if note}} <small class="gco-muted">· {{note}}</small>{{/if}}</span>
+              <input id="gco-option-{{id}}" type="checkbox" name="attackOption" value="{{id}}" aria-label="{{label}}" {{#if checked}}checked{{/if}} {{#if reason}}disabled{{else}}{{#unless @root.editing}}disabled{{/unless}}{{/if}}>
+              <span>{{#if term.id}}{{> gcoTerm term}}{{else}}<label for="gco-option-{{id}}">{{label}}</label>{{/if}}{{#if reason}} <small class="gco-missing">{{reason}}</small>{{else if note}} <small class="gco-muted">· {{note}}</small>{{/if}}</span>
             </div>
           {{/each}}
         </div>
+        {{/each}}
         {{#if comparison.rapid}}
           <div class="gco-compare-inputs">
             <label>Rapid Strike attacks <input type="number" name="rapidCount" min="2" step="1" value="{{comparison.rapidCount}}" {{#unless editing}}disabled{{/unless}}></label>
@@ -1183,7 +1201,7 @@
         {{#if navigation.next}}{{#if editing}}<button type="button" class="gco-link" data-action="jump" data-id="{{navigation.next.id}}">{{navigation.next.hint}} →</button>{{else}}<span role="status">{{status}}</span>{{/if}}
         {{else if uiView.showStatus}}<span class="gco-muted" role="status">{{status}}</span>{{/if}}
         {{#if restore}}<button type="button" data-action="restore">Restore maneuver</button>{{/if}}
-        {{#unless confirmed}}{{#if uiView.showUse}}<button type="button" class="gco-primary" data-action="use" data-tooltip="Review your plan before applying it." {{#unless canUse}}disabled{{/unless}}>Review plan</button>{{/if}}{{/unless}}
+        {{#unless confirmed}}{{#if uiView.showUse}}<button type="button" class="gco-primary" data-action="use" data-tooltip="{{#if canUse}}Review your plan before applying it.{{else}}{{status}}{{/if}}" {{#unless canUse}}disabled{{/unless}}>Review plan</button>{{/if}}{{/unless}}
         {{#unless confirmed}}{{#if canEndTurn}}<button type="button" data-action="endTurn" data-turn="{{turn}}" data-tooltip="Skip confirmation and advance initiative">End turn</button>{{/if}}{{/unless}}
       </footer>
       {{/unless}}

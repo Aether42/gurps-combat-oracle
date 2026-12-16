@@ -3493,3 +3493,78 @@ test("disconnect and reconnect during a public roll invalidate the in-flight res
   assert.equal(w.foe.flags.defenseReply, undefined);
   assert.equal((await w.view()).pending, true);
 });
+
+test("Basic groups simultaneous decisions without removing pending work from Advanced", async () => {
+  const w = await setupDefense();
+  await w.confirm();
+  w.pc.flags.spellResistance = { id: "cast", type: "HT", margin: 2, branch: "", targetId: w.foe.id, tokenId: w.guard.id };
+  await w.select(true);
+  const basic = await w.planner._prepareContext();
+  assert.equal(basic.reviews.active, "defense");
+  assert.deepEqual(basic.reviews.tabs.map(row => row.pending), [1, 1]);
+  assert.ok(basic.reviewPanels.defenses);
+  assert.equal(basic.reviewPanels.resistances, false);
+  w.action("jump", { dataset: { review: "true", id: "resistance" } });
+  const switched = await w.planner._prepareContext();
+  assert.equal(switched.reviews.active, "resistance");
+  assert.ok(switched.reviewPanels.resistances[0].respond);
+  w.action("toggleView", { dataset: { view: "advanced" } });
+  const advanced = await w.planner._prepareContext();
+  assert.ok(advanced.reviewPanels.defenses[0].canReply);
+  assert.ok(advanced.reviewPanels.resistances[0].respond);
+  assert.equal(w.sent.length, 1);
+});
+
+test("collapsed queues share one sheet read, skip hidden forecasts and rebuild before confirmation", async () => {
+  const w = await setup({ targetId: "guard" });
+  const { change } = queueControls(w);
+  w.action("jump", { dataset: { id: "queue", view: "advanced" } });
+  for (let i = 0; i < 10; i++) change("add");
+  let reads = 0, forecasts = 0;
+  const system = w.token.actor.system, melee = system.melee;
+  Object.defineProperty(system, "melee", { get() { reads++; return melee; } });
+  const get = game.settings.get;
+  game.settings.get = (scope, key) => {
+    if (key === "use-tagged-modifiers") forecasts++;
+    return get(scope, key);
+  };
+  w.action("fold", { dataset: { id: "queue" } });
+  const closed = await w.planner._prepareContext();
+  assert.equal(closed.queue.rows.length, 10);
+  assert.equal(reads, 1);
+  assert.equal(forecasts, 1);
+  melee.a.level = 17;
+  w.action("use");
+  const review = await w.planner._prepareContext();
+  assert.match(review.summary[9], /skill 17/);
+  assert.equal(forecasts, 12);
+});
+
+test("temporary lease updates skip planner redraws while mixed updates still refresh", async t => {
+  const { planner, hooks, combat } = await setup();
+  const frames = [];
+  const prior = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = cb => frames.push(cb);
+  t.after(() => { globalThis.requestAnimationFrame = prior; });
+  planner.rendered = true;
+  const update = fields => hooks.updateCombatant(combat.combatant, { flags: { "gurps-combat-oracle": fields } });
+  update({ actionLease: { id: "lease" } });
+  update({ "-=actionLease": null });
+  assert.equal(frames.length, 0);
+  update({ actionLease: {}, planOwner: {} });
+  assert.equal(frames.length, 1);
+});
+
+test("Basic hides unavailable extra defenses and Advanced explains disabled queue controls", async () => {
+  const w = await setupCaster();
+  await w.confirm();
+  const basic = await w.view();
+  assert.ok(basic.buttons.some(row => row.id === "spell" && row.visible));
+  assert.ok(!basic.buttons.some(row => row.formula && row.disabled && row.visible));
+  const blank = await setup({});
+  blank.action("jump", { dataset: { id: "queue", view: "advanced" } });
+  const advanced = await blank.planner._prepareContext();
+  assert.match(advanced.queue.addHint, /target/);
+  assert.deepEqual(advanced.comparison.groups.flatMap(group => group.items.map(row => row.id)).sort(),
+    advanced.comparison.options.map(row => row.id).sort());
+});

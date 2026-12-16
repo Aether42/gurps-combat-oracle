@@ -1,7 +1,7 @@
 import { checkpoint, claimPlan, newerProgress, online, planOwner, recover, reserve, stampTurn, turnStamp } from "./turn-sync.mjs";
 import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
-import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
+import { attackDetails, optionGroups, planNavigation, planSummary, reviewGroups, turnPhase } from "./turn-display.mjs";
 import { resistanceReason, resistanceRows, requestResistance, resolveResistance, notifyResistance } from "./resistance.mjs";
 import { activeSpells, castingPlan, readCasting, spellCost, spellKey, shareTimer, timerShared } from "./spellcasting.mjs";
 import { PlanLibrary, libraryKey, capturePlan, restorePlan, presetDefaults } from "./saved-plans.mjs";
@@ -91,7 +91,7 @@ function rollIsBlind(event) {
   return event.ctrlKey || event.metaKey || (event.shiftKey && game.settings.get("gurps", "shift-click-blind"));
 }
 
-function draftAttack(model, attacks = getAttacks(model.token.actor)) {
+function draftAttack(model, attacks = model.attackEntries ?? getAttacks(model.token.actor)) {
   return attacks.find(entry => entry.id === model.draft.attackId)
     ?? (model.draft.attackId === null && attacks.length === 1 ? attacks[0] : null);
 }
@@ -139,8 +139,9 @@ function queueCandidate(model, feint = false) {
   if (!target) return null;
   const common = { maneuver: draft.maneuver, targetId: target.id, condition: "always", contestMode: contestMode(draft) };
   if (feint) {
+    if (!common.contestMode || !["feint", "aoa_feint"].includes(draft.maneuver)) return null;
     const skill = getFeintSkills(token.actor).find(item => item.id === draft.feintSkill);
-    if (!skill || !common.contestMode || !["feint", "aoa_feint"].includes(draft.maneuver)) return null;
+    if (!skill) return null;
     return { ...common, kind: "feint", label: skill.label, base: skill.id };
   }
   const plan = currentGrapple(model);
@@ -170,7 +171,7 @@ function queueStepReason(model, step) {
   return "";
 }
 
-function queueView(model, run, contests, effects, route) {
+function queueView(model, run, contests, effects, route, expanded) {
   const { draft } = model;
   const steps = run?.steps ?? plannedSteps(draft);
   const done = run?.results.length ?? 0;
@@ -195,6 +196,7 @@ function queueView(model, run, contests, effects, route) {
         modifiers.push(...resources.costs.map(cost => `${cost.amount} ${cost.name}`));
         reason = resources.warning || resourceReason(resources);
       }
+      if (!expanded && (!run || index !== done)) return { index, resources, result };
       const endpoint = !route?.reason && route?.endpoint;
       const measured = endpoint ? distance(live.grid, endpoint, center(live.target.token)) : live.target.distance;
       const preview = forecast(live, attack, location, step.maneuver, measured, adjustments);
@@ -217,8 +219,8 @@ function queueView(model, run, contests, effects, route) {
       conditions: choices(index ? CONDITIONS : CONDITIONS.filter(item => ["always", "pause"].includes(item.id)), step.condition) };
   });
   const copies = Math.max(effects.attacks || 1, draft.maneuver === "aoa_double" ? 2 : 1);
-  const canAdd = Boolean(queueCandidate(model));
-  const canFeint = Boolean(queueCandidate(model, true));
+  const canAdd = !run && expanded && Boolean(queueCandidate(model));
+  const canFeint = !run && expanded && Boolean(queueCandidate(model, true));
   return { rows, done, waiting, defense: run?.defense, retry: run?.retry, active: Boolean(run), pending: run && done < steps.length,
     running: run?.running, message: run?.message, paused: run?.pause, next: rows[done],
     shared: Boolean(run && steps[done]?.contestMode && !waiting && !skipReason(run)), canAdd, canFeint,
@@ -503,6 +505,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #displayedTurn = null;
   #helpOpen = false;
   #focusSection = null;
+  #reviewGroup = null;
   #panelKey = [MODULE_ID, game.world.id, game.user.id, "panels"].join(":");
   #panels = this.#readPanels();
 
@@ -1015,7 +1018,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const options = choices(maneuvers, draft.maneuver);
     if (maneuver.unavailable) options.push({ ...maneuver, selected: true });
     const selected = planOption(maneuver, model, attack, location, activeManeuver, moved, effects);
-    const queue = queueView(model, run, contests, effects, selected.queued);
+    // Only share sheet data within this render. Execution always reads a fresh selection.
+    const queue = queueView({ ...model, attackEntries }, run, contests, effects, selected.queued,
+      panels.queue || this.#confirmation === turn);
     const guided = confirmed ? this.#applied.get(key)?.guided : game.settings.get(MODULE_ID, "guidedDamage") === true;
     const review = facts.damage;
     const damageReview = review && { reaction: review.hit.reaction, defense: review.hit.defense, id: review.hit.id, label: review.hit.step.label,
@@ -1028,7 +1033,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!canUse || this.#confirmation !== turn) this.#confirmation = null;
     const block = this.#executionBlock(model);
     const canExecute = !block;
-    const actual = forecast(model, attack, location, draft.maneuver, target?.distance, effects);
+    const actual = selected.measured === target?.distance ? selected
+      : forecast(model, attack, location, draft.maneuver, target?.distance, effects);
     const costs = attackPlan && attack ? expenditure(model, attack, effects) : null;
     const planned = queue.rows.length && (!queue.active || queue.pending)
       ? queue.rows.map(row => row.resources).filter(Boolean) : costs ? [costs] : [];
@@ -1082,7 +1088,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const unavailable = action.formula && !permitted
         ? this.#busy || (game.paused && !game.user.isGM ? "Resume the game to defend." : "Activate the matching defense maneuver.")
         : block;
-      return { ...action, visible: !(guided && action.id === "damage") && !(action.formula && facts.defenses.some(row => row.canReply))
+      const irrelevant = !this.#advanced && action.formula && reactions.includes(action) && (!permitted || reason);
+      return { ...action, visible: !irrelevant && !(guided && action.id === "damage") && !(action.formula && facts.defenses.some(row => row.canReply))
         && (confirmed || liveDefenses.some(entry => entry.id === action.id)),
         dataAction: ["roll", "damage", "grappleRoll"].includes(action.id) ? action.id : "maneuverAction",
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
@@ -1139,6 +1146,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         optionReason: effects.reason, fpCost: effects.reason ? null : effects.fpCost || null,
         fpShortfall: !effects.reason && effects.fpCost > 0 && effects.fpAvailable !== null && effects.fpCost > effects.fpAvailable
       });
+      if (comparison.options) comparison.groups = optionGroups(comparison.options);
       if (this.#panels.compare) {
         const scores = sheetDefenses(defender);
         const defenseOption = DEFENSE_OPTIONS.find(entry => entry.id === draft.defenseType);
@@ -1307,6 +1315,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       && all.findIndex(entry => entry.reason === item.reason) === i) : [];
     // View state only. Never rewrite saved choices, queue steps or costs when changing modes.
     const advanced = this.#advanced;
+    const selectedGroup = this.#reviewGroup?.turn === turn ? this.#reviewGroup.id : null;
+    const reviews = !advanced && reviewGroups(facts, this.#focusSection, selectedGroup);
+    if (reviews) {
+      if (reviews.sections.includes(this.#focusSection)) this.#reviewGroup = { turn, id: this.#focusSection };
+      else if (selectedGroup && !reviews.sections.includes(selectedGroup)) this.#reviewGroup = null;
+      if (checklist?.next && reviews.sections.includes(checklist.next.section)) reviews.coversNext = true;
+    }
+    if (panels.queue && !confirmed && !queue.canAdd && (attackPlan || grapple)) {
+      queue.addHint = !target ? "Choose a target first." : grapple ? "Choose a grappling check."
+        : !attack ? "Choose a sheet attack." : !location ? "Choose a hit location."
+        : weaponManeuverReason(maneuver.id, attack) || effects.reason || "Review the attack options.";
+    }
     const expanded = this.#expandedPlan === `${turn}:${maneuver.id}`;
     const showExtras = advanced || expanded;
     const showQueue = queue.active || (!confirmed && Boolean(attackPlan || grapple || feintSkills));
@@ -1330,12 +1350,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       chance: preview.roll && percent.format(preview.roll.chance), skill: preview.roll?.skill, positionLabel,
       showStatus: advanced || (!confirmed && !canUse) || this.#busy || moved || waiting,
       showDetails: advanced || expanded || Boolean(custom),
-      showUse: advanced || onTurn, simpleMove: !advanced && !draft.route && !selected.route && !this.#plotKey,
+      showUse: !model.foreignPlan && (advanced || onTurn), simpleMove: !advanced && !draft.route && !selected.route && !this.#plotKey,
       queueShortcut: showQueue && !queue.active,
       saveWarning: this.#drafts.status(key) === "Draft saved for this session"
     };
     return {
-      foreignPlan: model.foreignPlan,
+      foreignPlan: model.foreignPlan, reviews,
+      reviewPanels: {
+        injury: (advanced || reviews.active === "injury") && injury,
+        defenses: (advanced || reviews.active === "defense") && facts.defenses,
+        resistances: (advanced || reviews.active === "resistance") && facts.resistances,
+        contests: (advanced || reviews.active === "contests") && contests
+      },
       viewport: this.#rememberPosition(turn), key, turn, guided, damageReview, advanced, panels, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
       favorites: maneuverEditing && !this.#confirmation && !this.#plotKey && !checklist?.ending && this.#planMenu(model),
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
@@ -1412,7 +1438,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#focusSection = null;
       if (section) {
         section.scrollIntoView({ block: "start" });
-        const control = section.querySelector('[data-action="suggest"]:enabled')
+        const control = section.querySelector('[data-review][aria-pressed="true"]')
+          ?? section.querySelector('[data-action="suggest"]:enabled')
           ?? section.querySelector('select:enabled, button:enabled:not([data-action="fold"]), input:enabled') ?? section.querySelector('button:enabled') ?? section;
         control.focus({ preventScroll: true });
       }
@@ -1585,6 +1612,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const model = this.#selection();
     if (!model.key || model.key !== this.#renderedKey) return;
     const id = button.dataset.id;
+    if (button.dataset.review) {
+      this.#reviewGroup = { turn: model.turn, id };
+      this.#focusSection = "reviews";
+      return void this.render();
+    }
     this.#reviewTurn = null;
     this.#helpOpen = id === "help" && !this.#helpOpen;
     this.#focusSection = id === "help" && !this.#helpOpen ? "plan" : id;
@@ -3216,6 +3248,16 @@ Hooks.once("init", () => {
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, (...args) => {
       if (hook === "renderCombatTracker") dashboard.tracker(...args);
+      if (hook === "updateCombatant") {
+        const changes = args[1] ?? {};
+        const fields = changes.flags?.[MODULE_ID];
+        if (fields && Object.keys(changes).every(key => ["flags", "_id"].includes(key))
+          && Object.keys(changes.flags).length === 1 && Object.keys(fields).length
+          && Object.keys(fields).every(key => ["actionLease", "-=actionLease"].includes(key))) {
+          dashboard.refresh(true);
+          return;
+        }
+      }
       const geometry = ["sightRefresh", "visibilityRefresh", "updateWall", "createWall", "deleteWall", "moveToken"].includes(hook)
         || (hook === "updateToken" && Object.keys(args[1] ?? {}).every(key => ["x", "y", "rotation", "elevation"].includes(key)));
       if (!geometry) dashboard.refresh();

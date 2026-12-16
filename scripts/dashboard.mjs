@@ -2,7 +2,7 @@ import { activeLease, epoch, online, planOwner, reserve } from "./turn-sync.mjs"
 import { MODULE_ID } from "./state.mjs";
 import { maneuverLabel } from "./gurps.mjs";
 import { effectRows } from "./turn-checklist.mjs";
-import { maneuverProgress } from "./maneuver-effects.mjs";
+import { maneuverProgress, pendingConcentration } from "./maneuver-effects.mjs";
 import { injuryView } from "./injury.mjs";
 import { waitControls, transition } from "./wait.mjs";
 import { defenseView, respondDefense } from "./active-defense.mjs";
@@ -39,15 +39,16 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
   function detail(label, value, controls = []) {
     if (advanced) details.push({ label, value, controls });
   }
+  let lost = false;
   const owner = planOwner(combat, doc);
-  const lease = activeLease(combat, doc);
+  const lease = advanced && activeLease(combat, doc);
   const offline = doc.hasPlayerOwner && actor?.testUserPermission && game.users?.some
     && !game.users.some(user => user.active && !user.isGM && actor.testUserPermission(user, "OWNER"));
   if (offline && active) alerts.push("No player owner online");
   if (lease) detail("Action in progress", game.users?.get?.(lease.user)?.name || "Another session");
   if (owner) {
     const user = game.users?.find?.(user => user.id === owner.user);
-    const lost = !user?.active || (!user.isGM && actor?.testUserPermission?.(user, "OWNER") === false);
+    lost = !user?.active || (!user.isGM && actor?.testUserPermission?.(user, "OWNER") === false);
     if (lost) alerts.push("Turn owner unavailable");
     detail("Confirmed turn", user?.name || "Owner unavailable",
       [button("Release turn", "cleanup", "planOwner", owner.id, owner.user, lost)]);
@@ -60,17 +61,18 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
     detail(timer.label || "Shared spell", timer.status);
   }
   if (model) {
-    const injury = injuryView(model, true);
+    const position = index && (index.positions.get(doc.id) ?? -1);
+    const injury = injuryView(model, false, position);
     if (injury) {
       if (injury.hit || injury.check || injury.clearStun || injury.out) alerts.push(injury.title);
       detail(injury.title, injury.hint, [button("Review", "planner", "injury")]);
     }
-    const progress = maneuverProgress(combat, model.token, conditions?.maneuver);
-    if (progress.pending) {
+    const progress = advanced && maneuverProgress(combat, model.token, conditions?.maneuver, position);
+    if (advanced ? progress.pending : pendingConcentration(combat, model.token)) {
       alerts.push("Will−3 pending");
       detail("Concentration", "Check pending", [button("Review", "planner", "concentration")]);
     }
-    for (const row of progress.rows) detail(row.label, row.value);
+    if (progress) for (const row of progress.rows) detail(row.label, row.value);
     const wait = waitControls(model);
     if (wait) {
       if (wait.approve || wait.execute || wait.state === "resolving") alerts.push(wait.status);
@@ -81,7 +83,7 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
     }
     // Only the source needs to build the request. The defender's alert is added below.
     const defense = defenseView(model, null, doc);
-    const previous = doc.getFlag?.(MODULE_ID, "defenseRequest");
+    const previous = advanced && !defense && doc.getFlag?.(MODULE_ID, "defenseRequest");
     if (combat.started && !defense && previous?.id) {
       detail("Expired defense", "Earlier initiative", [button("Clear defense", "cleanup", "defenseRequest", previous.id)]);
     }
@@ -117,7 +119,9 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
         [button("Clear contest", "cleanup", "contest", contest.id)] :
         contest.override ? [rule("Clear ruling", "reset")] : [rule("Source wins", "first"), rule("Opponent wins", "second"), rule("Tie", "tie")]);
     }
-    if (advanced) {
+  }
+  function expand() {
+    if (model) {
       const technical = game.settings.get(MODULE_ID, "grapplingRuleset") === "technical";
       for (const hold of grappleState(model, true, index?.holds.get(doc), index?.byToken).rows) {
         const edit = (label, op) => button(label, "hold", op, hold.id, hold.revision);
@@ -130,8 +134,7 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
           technical && `${hold.points} CP`].filter(Boolean).join(" · "), controls);
       }
     }
-  }
-  if (advanced && actor) {
+    if (!actor) return;
     for (const effect of effectRows(actor, combat)) detail(effect.name, effect.detail);
     const controls = [];
     if (canSetReadiness(doc)) controls.push(button(ready ? "Mark unready" : "Mark ready", "ready", ready ? "off" : "on"));
@@ -149,8 +152,9 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
     initiative: doc.initiative ?? "—", hp: meter(HP), fp: meter(FP), maneuver: maneuverLabel(conditions?.maneuver),
     posture: conditions?.posture?.replaceAll?.("_", " ") || "—", conditions: [...(actor?.statuses ?? [])].filter(id => id !== "maneuver").join(" · "),
     status: doc.defeated ? "Defeated" : active ? "Acting" : !doc.hasPlayerOwner ? "NPC" : ready ? "Ready" : "Unready",
-    defenderId, alerts, details, nav, offline, unavailable: !model };
-  return { row, model, actor };
+    defenderId, alerts, details, nav, offline, lostOwner: lost, unavailable: !model };
+  if (advanced && !index) expand();
+  return { row, model, actor, expand };
 }
 
 function targetsFor(combat) {
@@ -189,22 +193,36 @@ function relationships(docs, targets, advanced) {
   return { contests, resistances, holds, byToken: new Map(targets.map(entry => [entry.token, entry])) };
 }
 
-export function dashboardData(combat, advanced, attention, localTimers) {
+export function dashboardData(combat, advanced, attention, localTimers, expanded) {
   if (!online() || !game.user.isGM || !combat?.active) return { empty: true };
   const targets = targetsFor(combat);
   const order = [...new Set([...combat.turns, ...combat.combatants.contents])];
+  const compact = order.length >= 12;
   const index = relationships(order, targets, advanced);
-  const rows = order.map(doc => rowFor(combat, doc, targets, advanced, localTimers, index).row);
+  index.positions = new Map(combat.turns.map((doc, i) => [doc.id, i]));
+  const entries = order.map(doc => rowFor(combat, doc, targets, advanced, localTimers, index));
+  const rows = entries.map(entry => entry.row);
   const source = combat.combatant;
+  const byId = new Map(rows.map(row => [row.id, row]));
   for (const defense of rows) if (defense.defenderId) {
-    rows.find(row => row.id === defense.defenderId)?.alerts.push(`Defend against ${defense.name}`);
+    byId.get(defense.defenderId)?.alerts.push(`Defend against ${defense.name}`);
   }
-  for (const row of rows) {
+  for (const { row, expand } of entries) {
     if (row.offline && row.alerts.length && !row.active) row.alerts.push("No player owner online");
+    const counts = new Map();
+    for (const label of row.alerts) counts.set(label, (counts.get(label) ?? 0) + 1);
+    row.alerts = Array.from(counts, ([label, count]) => count > 1 ? label + " ×" + count : label);
+    row.priority = row.offline || row.lostOwner ? 2 : row.active ? 1 : 0;
+    if (!advanced || (attention && !row.alerts.length)) continue;
+    row.foldable = Boolean(expanded && compact && !row.active && !row.alerts.length);
+    row.open = !row.foldable || expanded.has(row.id);
+    if (row.open) expand();
+    else row.details = [];
   }
   const pending = rows.filter(row => row.alerts.length);
+  if (attention) pending.sort((a, b) => b.priority - a.priority);
   return { combatId: combat.id, round: combat.round, activeName: combat.started && source?.name,
-    total: rows.length, pending: pending.length, advanced, attention, rows: attention ? pending : rows };
+    total: rows.length, pending: pending.length, compact, advanced, attention, rows: attention ? pending : rows };
 }
 
 export async function dashboardAction(combat, data, advanced, openPlanner) {
@@ -282,14 +300,25 @@ export function installDashboard(openPlanner, localTimers) {
     #advanced = false;
     #attention = false;
     #busy = false;
+    #expanded = new Set();
+    #encounter;
+
+    get advanced() { return this.#advanced; }
 
     async _prepareContext() {
-      return dashboardData(game.combats.active, this.#advanced, this.#attention, localTimers);
+      const combat = game.combats.active;
+      if (this.#encounter !== combat) this.#expanded.clear();
+      this.#encounter = combat;
+      return dashboardData(combat, this.#advanced, this.#attention, localTimers, this.#expanded);
     }
 
     static #view(_event, button) {
       if (!game.user.isGM) return;
-      if (button.dataset.view === "attention") this.#attention = !this.#attention;
+      const id = button.dataset.detail;
+      if (id) {
+        if (this.#expanded.has(id)) this.#expanded.delete(id);
+        else this.#expanded.add(id);
+      } else if (button.dataset.view === "attention") this.#attention = !this.#attention;
       else this.#advanced = button.dataset.view === "advanced";
       void this.render();
     }
@@ -316,9 +345,10 @@ export function installDashboard(openPlanner, localTimers) {
     app ??= new CombatDashboard();
     return app.render({ force: true, focus: true });
   }
-  function refresh() {
+  function refresh(advancedOnly = false) {
     if (!app?.rendered || scheduled) return;
     if (!game.user.isGM) return void app.close();
+    if (advancedOnly && !app.advanced) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;

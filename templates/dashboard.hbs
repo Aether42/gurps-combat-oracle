@@ -1,7 +1,7 @@
 {{#*inline "gmCommand"}}
   <button type="button" data-action="command" data-id="{{doc}}" data-combat="{{combat}}" data-code="{{code}}">{{label}}</button>
 {{/inline}}
-<section class="gco-dashboard" aria-label="Combat dashboard">
+<section class="gco-dashboard {{#if compact}}gco-compact{{/if}}" aria-label="Combat dashboard">
   {{#if empty}}
     <p>Activate a combat encounter to see its roster.</p>
   {{else}}
@@ -13,7 +13,7 @@
       </div>
     </header>
     <div class="gco-gm-filter">
-      <span>{{total}} combatants</span>
+      <span>{{total}} combatants{{#if attention}} · Offline owners first{{/if}}</span>
       <button type="button" data-action="view" data-view="attention" aria-pressed="{{#if attention}}true{{else}}false{{/if}}">{{#if attention}}Show all{{else}}Needs attention · {{pending}}{{/if}}</button>
     </div>
     <ol class="gco-roster" aria-label="Initiative order">
@@ -29,6 +29,7 @@
             <div class="gco-vitals"><span>HP <b>{{hp}}</b></span><span>FP <b>{{fp}}</b></span></div>
             <div class="gco-gm-buttons" role="group" aria-label="{{name}} shortcuts">
               {{#each nav}}{{> gmCommand doc=../id combat=../../combatId}}{{/each}}
+              {{#if foldable}}<button type="button" data-action="view" data-detail="{{id}}" aria-expanded="{{#if open}}true{{else}}false{{/if}}">{{#if open}}Hide{{else}}Details{{/if}}</button>{{/if}}
             </div>
           </div>
           {{#if unavailable}}<small class="gco-gm-note">Token unavailable on this scene. Some information is unavailable.</small>{{/if}}

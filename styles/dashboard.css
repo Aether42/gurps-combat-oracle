@@ -45,3 +45,10 @@
   .gco-roster > li { padding: 10px; }
   .gco-vitals { min-width: 62px; }
 }
+
+.gco-compact .gco-roster > li { padding: 6px 10px; }
+.gco-compact .gco-gm-row { gap: 5px; }
+.gco-compact .gco-gm-buttons button { padding: 3px 6px; font-size: 12px; }
+.gco-compact .gco-gm-details { margin-top: 4px; }
+.gco-compact .gco-gm-actor { min-width: 0; }
+.gco-compact .gco-roster > li:has(.gco-alerts):not([aria-current]) { box-shadow: inset 3px 0 var(--gco-accent); }
