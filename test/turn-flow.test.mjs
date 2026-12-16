@@ -1805,6 +1805,45 @@ test("a suggested approach never moves a token or rolls from a hypothetical endp
   assert.match((await planner._prepareContext()).executionHint, /Plot path/);
 });
 
+test("Basic keeps the forecast, saved modifiers and queue while reducing routine controls", async () => {
+  const w = await setup({ targetId: "guard" });
+  const view = () => w.planner._prepareContext();
+  const basic = await view();
+  assert.equal(basic.advanced, false);
+  assert.ok(!basic.uiView.showResources && !basic.uiView.showQueue && !basic.uiView.showExtras);
+  assert.equal(basic.uiView.skill, 14);
+  assert.equal(basic.uiView.chance, "90.7%");
+  w.action("moreOptions");
+  assert.ok((await view()).uiView.showResources);
+  w.action("jump", { dataset: { id: "queue", view: "advanced" } });
+  assert.ok((await view()).uiView.editQueue);
+  w.edit("visibility", "circumstance", "-2");
+  queueControls(w).change("add");
+  const advanced = await view();
+  w.action("toggleView", { dataset: { view: "basic" } });
+  const back = await view();
+  assert.ok(back.uiView.showQueue && back.uiView.queuePreview && !back.uiView.editQueue);
+  assert.equal(back.queue.rows.length, 1);
+  assert.equal(back.target.id, "guard");
+  assert.ok(back.uiView.custom && back.uiView.showDetails && !back.uiView.showExtras);
+  assert.equal(back.uiView.skill, 12);
+  assert.equal(back.details.breakdown, advanced.details.breakdown);
+  assert.deepEqual(w.calls, []);
+});
+
+test("Basic surfaces planned costs and preserves spell overrides when details close", async () => {
+  const w = await spending();
+  assert.ok((await w.planner._prepareContext()).uiView.showResources);
+  const caster = await setupCaster();
+  caster.action("moreOptions");
+  assert.ok((await caster.view()).uiView.showExtras);
+  caster.adjust("cost", "3");
+  caster.action("moreOptions");
+  const collapsed = await caster.view();
+  assert.equal(collapsed.uiView.showExtras, false);
+  assert.equal(collapsed.spellPlan.casting.cost, 3);
+});
+
 test("navigation opens the picker, help and advanced panels without changing the draft", async () => {
   const { action, planner, initial, calls } = await setup({});
   const jump = id => action("jump", { dataset: { id } });

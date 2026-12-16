@@ -428,6 +428,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     position: { width: 448, height: "auto" },
     actions: {
       toggleView: TurnPlanner.#toggleView,
+      moreOptions: TurnPlanner.#moreOptions,
       jump: TurnPlanner.#jump,
       suggest: TurnPlanner.#queueSuggestion,
       prepRoll: TurnPlanner.#rollPreparation,
@@ -477,6 +478,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #drafts = new Drafts();
   #advanced = false;
+  #expandedPlan = null;
   #helpOpen = false;
   #focusSection = null;
   #spellsOpen = true;
@@ -965,14 +967,40 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       ...buttons.filter(button => button.disabled),
       { label: "End turn", reason: endHint }
     ].filter(item => item.reason && item.reason !== executionHint) : [];
+    // View state only. Never rewrite saved choices, queue steps or costs when changing modes.
+    const advanced = this.#advanced;
+    const expanded = this.#expandedPlan === `${turn}:${maneuver.id}`;
+    const showExtras = advanced || expanded;
+    const showQueue = queue.active || (!confirmed && Boolean(attackPlan || grapple || feintSkills));
+    const tracked = resources && resources.entries.filter(entry => entry.state);
+    const showResources = resources && (showExtras || resources.warning || resources.receipt || tracked.length
+      || projected.length || resources.missing || maneuver.id === "ready");
+    const custom = attackPlan && (attackChoices.options.length > 0 || attackChoices.situational
+      || Object.keys(attackChoices.circumstances).length > 0);
+    const uiView = {
+      expanded, showExtras, custom: Boolean(custom),
+      more: !advanced && Boolean(attackPlan || (showQueue && !queue.active)),
+      queuePreview: !advanced && !confirmed && showQueue && queue.rows.length > 0,
+      showQueue: showQueue && (advanced || queue.active || queue.rows.length > 0),
+      editQueue: advanced && maneuverEditing,
+      showPrep: prep && (showExtras || prep.enabled || prep.ready),
+      showResources, entries: showExtras || maneuver.id === "ready" ? resources?.entries : tracked,
+      showDefense: showExtras || draft.requestDefense,
+      chance: preview.roll && percent.format(preview.roll.chance), skill: preview.roll?.skill, positionLabel,
+      showStatus: advanced || !canUse || this.#busy || moved || waiting,
+      showDetails: advanced || expanded || Boolean(custom),
+      showUse: advanced || onTurn, simpleMove: !advanced && !draft.route && !selected.route && !this.#plotKey,
+      queueShortcut: showQueue && !queue.active,
+      saveWarning: this.#drafts.status(key) === "Draft saved for this session"
+    };
     return {
-      key, turn, guided, damageReview, advanced: this.#advanced, actorName: token.actor.name, portrait: token.document.texture.src,
+      key, turn, guided, damageReview, advanced, uiView, actorName: token.actor.name, portrait: token.document.texture.src,
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       holds: grappleState(model, game.user.isGM),
       contests, contestEditing: this.#canRollDefense(model), request,
       defenseRequest, requestDefense: draft.requestDefense, defenseHint: attackPlan && requestReason(model),
-      queue: (queue.active || (!confirmed && (attackPlan || grapple || feintSkills))) && queue, canExecute,
+      queue: showQueue && queue, canExecute,
       contestModes: choices(MODES, contestMode(draft)),
       recordingGrapple: grapple && draft.grappling.action === "grapple",
       technical: game.settings.get(MODULE_ID, GRAPPLING_RULESET) === "technical",
@@ -1009,27 +1037,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return controls;
   }
 
-  async _renderFrame(options) {
-    const frame = await super._renderFrame(options);
-    const header = frame.querySelector(".window-header");
-    const anchor = header?.querySelector('[data-action="toggleControls"]')
-      ?? header?.querySelector('[data-action="close"]');
-    if (!anchor) return frame;
-
-    const button = frame.ownerDocument.createElement("button");
-    button.type = "button";
-    button.className = "header-control gco-view-switch";
-    button.dataset.action = "toggleView";
-    button.setAttribute("role", "switch");
-    button.setAttribute("aria-label", "Advanced view");
-    button.setAttribute("aria-checked", String(this.#advanced));
-    button.innerHTML = '<span class="gco-view-track" aria-hidden="true"></span>'
-      + '<span class="gco-view-basic" aria-hidden="true">Basic</span>'
-      + '<span class="gco-view-advanced" aria-hidden="true">Advanced</span>';
-    anchor.before(button);
-    return frame;
-  }
-
   _onRender(context, options) {
     super._onRender(context, options);
     const opening = !this.#renderedKey;
@@ -1048,7 +1055,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#drawQueue();
     this.#targetHighlight.show(context.target?.token);
     const part = this.element.querySelector(".gco-planner");
-    this.element.querySelector(".gco-view-switch")?.setAttribute?.("aria-checked", String(this.#advanced));
     if (this.#focusSection) {
       const section = part.querySelector(`[data-section="${this.#focusSection}"]`);
       this.#focusSection = null;
@@ -1170,8 +1176,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static #toggleView(_event, button) {
-    this.#advanced = !this.#advanced;
-    button.setAttribute("aria-checked", String(this.#advanced));
+    this.#advanced = button.dataset?.view ? button.dataset.view === "advanced" : !this.#advanced;
+    this.#expandedPlan = null;
+    this.#helpOpen = false;
+    this.#focusSection = null;
+    void this.render();
+  }
+
+  static #moreOptions() {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey) return;
+    const id = `${model.turn}:${model.draft.maneuver}`;
+    this.#expandedPlan = this.#expandedPlan === id ? null : id;
     void this.render();
   }
 
@@ -1183,7 +1199,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#focusSection = id === "help" && !this.#helpOpen ? "plan" : id;
     if (id === "target") this.#pickerKey = model.pickerKey;
     if (id === "spell") this.#spellsOpen = true;
-    if (id === "options" || id === "compare") this.#advanced = true;
+    if (id === "options" || id === "compare" || button.dataset.view === "advanced") this.#advanced = true;
     if (id === "compare") this.#comparisonOpen = true;
     void this.render();
   }
