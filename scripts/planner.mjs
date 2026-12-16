@@ -1,4 +1,4 @@
-import { checkpoint, online, recover, reserve, stampTurn, turnStamp } from "./turn-sync.mjs";
+import { checkpoint, claimPlan, newerProgress, online, planOwner, recover, reserve, stampTurn, turnStamp } from "./turn-sync.mjs";
 import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
@@ -477,7 +477,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       undo: TurnPlanner.#undoWaypoint,
       clear: TurnPlanner.#clearRoute,
       move: TurnPlanner.#guard(TurnPlanner.#playMove),
-      restore: TurnPlanner.#restore,
+      restore: TurnPlanner.#guard(TurnPlanner.#restore),
       roll: TurnPlanner.#guard(TurnPlanner.#rollWeapon),
       damage: TurnPlanner.#guard(TurnPlanner.#rollWeapon),
       resolveDamage: TurnPlanner.#guard(TurnPlanner.#resolveDamage),
@@ -540,6 +540,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #loaded = new Map();
   #reserving = false;
   #connection = 0;
+  #operationCurrent = null;
 
   connectionChanged() {
     this.#connection++;
@@ -569,14 +570,22 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           const live = this.#selection();
           return connection === this.#connection && live.turn === model.turn && live.token === model.token
             && live.target?.token === model.target?.token;
-        }, async () => {
-          this.#checkpoint(model, true);
+        }, async valid => {
+          if (newerProgress(model, this.#applied.get(model.key))) {
+            ui.notifications.warn("Another tab updated this plan. Reload before continuing.");
+            return;
+          }
+          this.#operationCurrent = valid;
           try {
+            this.#checkpoint(model, true);
             return await action.call(this, event, button);
           } finally {
-            this.#checkpoint(model);
+            const interrupted = !this.#operationCurrent();
+            this.#operationCurrent = null;
+            this.#checkpoint(model, interrupted);
+            if (interrupted) this.refresh();
           }
-        });
+        }, () => connection === this.#connection);
       } finally {
         this.#reserving = false;
       }
@@ -655,6 +664,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #selection() {
     if (!online()) return { emptyMessage: "Disconnected. Reconnect to review the current turn." };
+    if (this.#operationCurrent && !this.#operationCurrent()) return { emptyMessage: "Action interrupted. Check the current turn and balances." };
     const combat = game.combats?.active;
     if (!globalThis.canvas?.ready || !combat) return { emptyMessage: "Open a scene with an active combat encounter." };
     const entries = [];
@@ -690,11 +700,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (saved.interrupted) ui.notifications.warn("Action interrupted. Check chat and resources before retrying.");
       }
     }
+    const owner = planOwner(combat, combatant);
+    const applied = this.#applied.get(key);
+    if (applied?.turn === turn && applied.ownerId && applied.ownerId !== owner?.id) {
+      for (const store of [this.#applied, this.#runs, this.#hits, this.#movement, this.#receipts]) store.delete(key);
+      this.#confirmation = null;
+    }
+    model.foreignPlan = Boolean(owner && owner.id !== applied?.ownerId);
     return model;
   }
 
   #available(model) {
-    return model.key && !this.#busy && this.#applied.get(model.key)?.turn !== model.turn
+    return model.key && !model.foreignPlan && !this.#busy && this.#applied.get(model.key)?.turn !== model.turn
       && !waitPlan(model)?.reason && !currentWait(model.combat, model.combatant)
       && canUsePlan(model.combat, model.combatant, model.token, getManeuvers().some(entry => entry.id === model.draft.maneuver));
   }
@@ -705,7 +722,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #confirmedManeuver(model) {
     const applied = this.#applied.get(model.key);
-    return applied?.turn === model.turn && this.#onTurn(model) ? applied.maneuver : null;
+    return !model.foreignPlan && applied?.turn === model.turn && this.#onTurn(model) ? applied.maneuver : null;
   }
 
   #canAct(model) {
@@ -714,7 +731,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #canEndTurn(model) {
-    return this.#canAct(model) && !this.#readinessPending.has(model.key) && canAdvanceTurn(model.combat, game.user);
+    return !model.foreignPlan && this.#canAct(model) && !this.#readinessPending.has(model.key) && canAdvanceTurn(model.combat, game.user);
   }
 
   #canRollDefense(model) {
@@ -1318,6 +1335,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       saveWarning: this.#drafts.status(key) === "Draft saved for this session"
     };
     return {
+      foreignPlan: model.foreignPlan,
       viewport: this.#rememberPosition(turn), key, turn, guided, damageReview, advanced, panels, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
       favorites: maneuverEditing && !this.#confirmation && !this.#plotKey && !checklist?.ending && this.#planMenu(model),
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
@@ -2089,6 +2107,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       const live = this.#selection();
       if (live.turn !== model.turn || live.token !== model.token || !this.#onTurn(live)) return;
+      const ownerId = await claimPlan(live);
+      if (connection !== this.#connection || this.#selection().turn !== model.turn) return;
       if (wait) {
         const armedWait = await armWait(model, wait.input, wait.attack, ammoFor(model.draft, wait.attack));
         if (!armedWait) throw new Error("Wait could not be saved");
@@ -2096,7 +2116,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       this.#rememberPlan(model);
       this.#savedPanel = null;
-      this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver, rolled: new Set(),
+      this.#applied.set(model.key, { turn: model.turn, ownerId, maneuver: model.draft.maneuver, rolled: new Set(),
         guided: game.settings.get(MODULE_ID, "guidedDamage") === true });
       this.#hits.delete(model.key);
       const { casting } = model.draft;
@@ -2755,8 +2775,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!plan.costs.length || mode === "preview") return true;
       const once = plan.costs.find(cost => cost.once)?.once;
       if (once) this.#drafts.update(key, { effortTurns: { ...draft.effortTurns, [once]: model.turn } });
-      const allowed = () => token.actor.isOwner && token.isOwner && this.#selection().key === key
-        && this.#selection().turn === model.turn && resourceMode() === mode;
+      const allowed = () => {
+        const current = this.#selection();
+        return token.actor.isOwner && token.isOwner && current.key === key && !current.foreignPlan
+          && current.turn === model.turn && resourceMode() === mode;
+      };
       if (!allowed()) throw new Error("Selection, permissions or expenditure setting changed");
       const receipt = await settle(token.actor, plan, mode, async costs => {
         const escape = foundry.utils.escapeHTML;
@@ -2768,7 +2791,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           yes: { label: "Deduct" }, no: { label: "Skip" }
         });
         return approved === true && allowed();
-      });
+      }, allowed);
       if (receipt.changes.length) {
         receipt.id = foundry.utils.randomID();
         receipt.turn = model.turn;
@@ -2798,7 +2821,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#busy = "Restoring resources…";
     try {
       const once = receipt.changes.find(cost => cost.once)?.once;
-      if (await undoExpenditure(token.actor, receipt)) {
+      if (await undoExpenditure(token.actor, receipt, () => this.#selection().key === key && resourceMode() !== "preview")) {
         this.#receipts.delete(key);
         const { effortTurns } = this.#drafts.get(key);
         if (once && effortTurns[once] === receipt.turn) this.#drafts.update(key, { effortTurns: { ...effortTurns, [once]: "" } });
@@ -3181,11 +3204,9 @@ Hooks.once("init", () => {
   Hooks.on("refreshToken", (token, flags) => planner?.refreshTargetHighlight(token, flags));
   Hooks.on("renderCombatTracker", renderTrackerReadiness);
   Hooks.on("canvasTearDown", () => planner?.clearCanvas());
-  Hooks.on("updateUser", user => {
-    if (user.id === game.user.id) {
-      planner?.refresh();
-      dashboard.refresh();
-    }
+  Hooks.on("updateUser", () => {
+    planner?.refresh();
+    dashboard.refresh();
   });
   for (const hook of ["userConnected", "canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",

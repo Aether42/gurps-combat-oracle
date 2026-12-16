@@ -140,6 +140,9 @@
       {{/if}}
     </header>
 
+    {{#if foreignPlan}}
+      <p class="gco-missing" role="status">This turn was confirmed in another session. Continue there or ask the GM to review the turn in the dashboard.</p>
+    {{/if}}
     {{#with checklist}}
       {{#if ../advanced}}
         <section class="gco-checklist" data-section="checklist" aria-label="Turn checklist">

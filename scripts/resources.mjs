@@ -82,7 +82,7 @@ async function write(actor, cost, expected, next) {
   return current(actor, cost)?.count === next;
 }
 
-export async function settle(actor, plan, mode, confirm) {
+export async function settle(actor, plan, mode, confirm, allowed = () => true) {
   const receipt = { label: plan.label, changes: [], notes: [] };
   if (mode === "preview" || !plan.costs.length || plan.settled) return receipt;
   plan.settled = true;
@@ -100,7 +100,7 @@ export async function settle(actor, plan, mode, confirm) {
   for (const cost of pending) {
     const after = cost.before - cost.amount;
     try {
-      if (await write(actor, cost, cost.before, after)) {
+      if (allowed() && await write(actor, cost, cost.before, after)) {
         receipt.changes.push({ ...cost, after });
         continue;
       }
@@ -113,12 +113,12 @@ export async function settle(actor, plan, mode, confirm) {
   return receipt;
 }
 
-export async function undoExpenditure(actor, receipt) {
+export async function undoExpenditure(actor, receipt, allowed = () => true) {
   if (!actor.isOwner || !receipt?.changes.length
     || receipt.changes.some(cost => current(actor, cost)?.count !== cost.after)) return false;
   while (receipt.changes.length) {
     const cost = receipt.changes.at(-1);
-    if (!await write(actor, cost, cost.after, cost.before)) return false;
+    if (!allowed() || !await write(actor, cost, cost.after, cost.before)) return false;
     receipt.changes.pop();
   }
   return true;

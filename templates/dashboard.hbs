@@ -23,7 +23,7 @@
             <b class="gco-initiative" title="Initiative">{{initiative}}</b>
             <div class="gco-gm-actor">
               <strong>{{name}}</strong>
-              <span {{#if ready}}class="is-ready"{{/if}}>{{status}}{{#if hidden}} · Hidden{{/if}}</span>
+              <span {{#if ready}}class="is-ready"{{/if}}>{{status}}{{#if offline}} · Player offline{{/if}}{{#if hidden}} · Hidden{{/if}}</span>
               <small>{{maneuver}} · {{posture}}{{#if conditions}} · {{conditions}}{{/if}}</small>
             </div>
             <div class="gco-vitals"><span>HP <b>{{hp}}</b></span><span>FP <b>{{fp}}</b></span></div>

@@ -11,9 +11,9 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.37
+## First turn in dev.38
 
-See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.38.
+See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.39.
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -104,11 +104,11 @@ In **Advanced**, leave **Action queue** empty for the usual single action. To pl
 
 ### Reconnecting during a turn
 
-Reopen the planner in the same tab and select the same combatant. With session storage available, GCO restores the confirmed maneuver, completed queue steps and any pending damage review for the current turn. The queue stays paused. Check chat, position and resource balances after an interruption. Choose **Retry** if the roll never happened, **Skip step** if the table already resolved it, or **Cancel remaining**. Use **Resume** to run the remaining steps.
+Use the same Foundry account, server and browser profile. Reopen the planner and select the same combatant. With local storage available, GCO restores the confirmed maneuver, completed queue steps and any pending damage review for the current turn. The queue stays paused. If local storage is unavailable, recovery depends on the original tab’s session storage. If GCO detects newer progress in another tab, reload the older tab before continuing. Check chat, position and resource balances after an interruption. Choose **Retry** if the roll never happened, **Skip step** if the table already resolved it, or **Cancel remaining**. Use **Resume** to run the remaining steps.
 
-The GM and other owners share a short reservation while a planner action runs. If another owner is acting, let them finish and check chat before trying again. A reservation left by a disconnected client expires after two minutes. This reduces overlapping actions but cannot guarantee a single roll across network interruptions. Keep one client in charge of each combatant.
+When you confirm a player-owned turn, a combatant flag identifies the confirming user and turn. Another session needs the matching local checkpoint to continue. Shared replies and GM rulings remain available. The GM and other owners share a short reservation while a planner action runs. GCO renews it during long dialogs. If another owner is acting, let them finish and check chat before trying again. A reservation left by a disconnected client expires after two minutes. This reduces overlapping actions but cannot guarantee a single roll across network interruptions. Keep one client in charge of each combatant.
 
-Rewinding initiative starts a fresh turn and clears earlier Wait prompts from view. Re-arm any Wait the table wants to keep. Old defense requests and confirmed queues cannot resume on the revisited turn. Moving initiative back does not undo sheet changes or chat rolls.
+Rewinding initiative starts a fresh turn and clears earlier Wait prompts from view. Re-arm any Wait the table wants to keep. Old defense requests and confirmed queues cannot resume on the revisited turn. GCO also invalidates earlier contest and spell requests after a rewind. Moving initiative back does not undo sheet changes or chat rolls.
 
 ### Wait and reactive actions
 
@@ -300,8 +300,11 @@ GRL 0.5.13 registers a `rulesSearch` sidebar tab and has no public search API. T
 Open **GCO · Combat dashboard** in the active Combat Tracker header or under **Token Controls**. This separate GM window follows the active encounter. It can stay open alongside the turn planner.
 
 - **Basic** lists combatants in initiative order with HP, FP, maneuver, posture, conditions and readiness. **Needs attention** filters to combatants with pending checks, reactions, shared requests or spell upkeep. The number counts combatants, so a defense request can highlight both participants. **Unready** means the player has not marked Ready. It says nothing about their draft.
+- **Player offline** means no connected player currently owns the actor. The dashboard flags offline participants with pending work. In Advanced, review **Confirmed turn** and **Action in progress** before intervening.
 - **Select** controls the token on the current scene. **Sheet** opens its actor. **Planner** controls the token and opens your own plan for it. **Review** jumps to the applicable injury or concentration controls. For tokens on another scene, only available actor and encounter data are shown.
-- **Advanced** shows active effects and available modifier details, maneuver progress, spell timers, grapples, pins, locks and control points. The GM can update readiness and physical stun, approve or reset a Wait, rule on a defense or contest, and adjust holds. Contest **Source** means the combatant whose row contains the controls. Use **Clear ruling** to return to the recorded rolls. These controls change the encounter or actor for everyone.
+- **Advanced** shows active effects and available modifier details, maneuver progress, spell timers, grapples, pins, locks and control points. The GM can update readiness and physical stun, approve or reset a Wait, rule on a defense, contest or resisted spell, and adjust holds. Contest **Source** means the combatant whose row contains the controls. Use **Clear ruling** to return to the recorded rolls. These controls change the encounter or actor for everyone.
+
+**Release turn** lets the GM reopen confirmation if the original session cannot continue. Wait for any active reservation to end, verify chat, movement, FP, ammunition and holds, then confirm the release. This invalidates the previous queue and damage review. Completed rolls, timers, conditions and payments stay in place. Rebuild only the unfinished steps. Use **Clear defense**, **Clear contest** or **Clear resistance** for expired or unavailable requests after resolving any consequences. GCO rechecks the record after the confirmation dialog.
 
 The dashboard uses shared records and the current GM's own spell timers. Players can optionally choose **Advanced → Active spells → Share timer** on an individual spell. This puts its due round and whether upkeep is possible into a combatant flag visible to the encounter. The timer omits the spell name, target and cost. Maintenance renews it, and **Stop sharing timer**, **Dismiss** or **Clear** removes it. Unshared timers, drafts, planned targets and private action queues stay in the originating browser.
 
@@ -338,6 +341,10 @@ Use a test encounter with a GM dashboard and two players in separate browser pro
 5. Try simultaneous actions as the GM and one owner. Check chat, conditions and balances for duplicates. Hide a target or revoke ownership while a prompt is open and check that stale controls cannot execute.
 6. Give A a confirmed Feint against B. Cancel the first follow-up and retry. Verify the penalty appears once in B’s defense and is gone from A’s next request.
 7. Arm a shared Wait for A. During B’s turn, trigger it and answer as B. On a hit, refresh A’s tab and resolve damage. Check that B still has initiative and that the resource balance changed only once.
+8. Request spell resistance as A. Close A’s tab and reopen it in the same profile. Disconnect B and use the GM dashboard to rule on the request. Confirm as A. Verify one charge and at most one timer.
+9. Release a stranded confirmed turn as GM after checking chat and balances. Verify the old queue cannot continue. Rewind initiative, replace an obsolete request during its cleanup dialog and confirm the new record survives.
+
+Dev.38 browser QA used three isolated Chrome profiles with simulated Foundry documents. It covered player replies, a closed and reopened caster tab, an offline target, GM intervention and turn release. Live Foundry socket timing and native sheet writes still need a test world.
 
 ## Two-combatant QA walkthrough
 

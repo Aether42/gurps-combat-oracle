@@ -3439,3 +3439,57 @@ test("Advanced records distinct native targets for both attacks around a shared 
   const { comparisons } = await w.planner._prepareContext();
   assert.deepEqual(comparisons.map(row => [row.number, row.actual]), [[1, 13], [2, 11]]);
 });
+
+test("a new tab resumes a shared turn without replay, and the old tab cannot execute its stale queue", async t => {
+  const w = await setupDefense();
+  const reload = browserSession(t, w);
+  const store = new Map();
+  game.user.id = "owner";
+  await w.select(false);
+  Object.assign(w, queueControls({ ...w, initial: await w.planner._prepareContext() }));
+  globalThis.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+  w.edit("", "requestDefense", true);
+  game.users = [game.user, { isGM: true, id: "gm", active: true }];
+  w.change("add");
+  w.edit("", "requestDefense", false);
+  w.change("add");
+  w.change("condition", 1, "failure");
+  await w.confirm();
+  assert.equal(w.pc.flags.planOwner.user, "owner");
+  assert.deepEqual(Object.keys(w.pc.flags.planOwner).sort(), ["id", "stamp", "user"]);
+  assert.equal(w.sent.length, 1);
+  delete globalThis.sessionStorage;
+  const next = await reload();
+  assert.equal(next.initial.queue.waiting, "pending");
+  const request = await w.view(true);
+  await w.defend("dodge", request.id);
+  await w.view(false);
+  await queueControls(next).run("resume", 0);
+  assert.equal(w.sent.length, 3);
+  await w.planner.constructor.DEFAULT_OPTIONS.actions.queueRun.call(w.planner, {},
+    { dataset: { operation: "resume", index: "0", turn: next.initial.turn } });
+  assert.equal(w.sent.length, 3);
+  assert.match(w.warnings.at(-1), /Another tab/);
+  assert.equal((await reload()).initial.queue.done, 2);
+  game.user.id = "gm";
+  game.user.isGM = true;
+  const gm = await reload();
+  assert.equal(gm.initial.foreignPlan, true);
+  assert.equal(gm.initial.canUse, false);
+  await queueControls(gm).confirm();
+  assert.equal(w.sent.length, 3);
+});
+
+test("disconnect and reconnect during a public roll invalidate the in-flight response", async () => {
+  const w = await setupDefense();
+  await w.confirm();
+  const { id } = await w.view(true);
+  GURPS.performAction = async () => {
+    w.planner.connectionChanged();
+    w.planner.connectionChanged();
+    return true;
+  };
+  await w.defend("dodge", id);
+  assert.equal(w.foe.flags.defenseReply, undefined);
+  assert.equal((await w.view()).pending, true);
+});

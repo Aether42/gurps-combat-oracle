@@ -74,3 +74,18 @@ test("equipment state persists and queued inventory links are independent of lat
   assert.equal(expenditure(model, attack, {}).link, "");
   assert.equal(expenditure(queueModel(model, model.draft.queue[0]), attack, {}).link, id);
 });
+
+test("losing the turn between resource writes leaves an accurate receipt and stops further spending", async () => {
+  const { actor, stack, plan } = fixture();
+  const bill = plan();
+  const receipt = await settle(actor, bill, "confirm", async () => true, () => actor.system.FP.value === 5);
+  assert.equal(actor.system.FP.value, 4);
+  assert.equal(stack.count, 6);
+  assert.equal(receipt.changes.length, 1);
+  assert.equal(receipt.notes.length, 1);
+  assert.equal((await settle(actor, bill, "auto", async () => true)).changes.length, 0);
+  assert.equal(await undoExpenditure(actor, receipt, () => false), false);
+  assert.equal(actor.system.FP.value, 4);
+  assert.ok(await undoExpenditure(actor, receipt));
+  assert.equal(actor.system.FP.value, 5);
+});

@@ -300,3 +300,88 @@ test("overlapping Wait and normal requests keep both replies and route GM ruling
   assert.equal(rows().find(row => row.id === waitId).result, "defended");
   assert.equal(normal.getFlag("", "defenseRequest").ruling, undefined);
 });
+
+test("the GM can see offline owners, resolve resistance and reject an old ruling after a reply", async () => {
+  const combat = roster();
+  const [source, target] = combat.turns;
+  game.users = [game.user, { id: "owner", active: false }];
+  target.actor.testUserPermission = user => user.id === "owner";
+  await source.setFlag("", "spellResistance", { id: "spell", targetId: target.id, tokenId: target.token.object.id,
+    type: "HT", margin: 4, revision: "one", branch: "" });
+  assert.ok(dashboardData(combat, false, true).rows.find(row => row.id === target.id).alerts.includes("No player owner online"));
+  const stale = command(combat, source, "Spell succeeds");
+  game.users[1].active = true;
+  assert.equal(dashboardData(combat, false).rows[1].offline, false);
+  await target.setFlag("", "resist_c0", { id: "spell", score: 12, total: 7 });
+  assert.equal(await dashboardAction(combat, stale, true), false);
+  await dashboardAction(combat, command(combat, source, "Spell succeeds"), true);
+  assert.equal(source.getFlag("", "spellResistance").ruling, "applied");
+  assert.equal(source.actor.system.FP.value, 9);
+  assert.equal(target.getFlag("", "resist_c0").score, 12);
+});
+
+test("release requires a GM confirmation and cannot remove a new or reserved turn", async () => {
+  const combat = roster();
+  const doc = combat.combatant;
+  const owner = { id: "original", user: "player", stamp: "enc:3:0" };
+  await doc.setFlag("", "planOwner", owner);
+  const apply = () => dashboardAction(combat, command(combat, doc, "Release turn"), true);
+  const dialog = { confirm: async () => false };
+  foundry.applications = { api: { DialogV2: dialog } };
+  assert.equal(await apply(), false);
+  dialog.confirm = async () => { await doc.setFlag("", "planOwner", { ...owner, id: "new" }); return true; };
+  assert.equal(await apply(), false);
+  assert.equal(doc.getFlag("", "planOwner").id, "new");
+  dialog.confirm = async () => true;
+  await doc.setFlag("", "actionLease", { stamp: owner.stamp, id: "busy", until: Date.now() + 120000 });
+  assert.equal(await apply(), false);
+  await doc.unsetFlag("", "actionLease");
+  assert.ok(await apply());
+  assert.equal(doc.getFlag("", "planOwner"), undefined);
+  assert.equal(doc.getFlag("", "defenseRequest").id, "def");
+});
+
+test("rollback retires unanswered requests and GM cleanup preserves holds and current replacements", async () => {
+  const combat = roster();
+  const [doc, target] = combat.turns;
+  const request = { id: "old", mode: "quick", action: "grapple", branch: "", targetId: target.id, total: 9, score: 12 };
+  await doc.setFlag("", "contest", request);
+  await doc.setFlag("", "spellResistance", { id: "cast", branch: "", targetId: target.id, tokenId: "t1", type: "HT", margin: 2 });
+  await doc.setFlag("", "grapple_c1", { points: 4 });
+  combat.getFlag = () => ({ id: "rewind", branch: "other" });
+  foundry.applications = { api: { DialogV2: { confirm: async () => true } } };
+  const apply = label => dashboardAction(combat, command(combat, doc, label), true);
+  const stale = command(combat, doc, "Clear contest");
+  assert.ok(await apply("Clear defense"));
+  assert.ok(await apply("Clear resistance"));
+  await doc.setFlag("", "contest", { ...request, id: "new", branch: "other" });
+  assert.equal(await dashboardAction(combat, stale, true), false);
+  assert.equal(doc.getFlag("", "contest").id, "new");
+  assert.equal(doc.getFlag("", "grapple_c1").points, 4);
+  assert.equal(doc.getFlag("", "spellResistance"), undefined);
+});
+
+test("a lease survives a long dialog, stops renewing after ownership loss and leaves another claim intact", async t => {
+  const combat = roster();
+  const doc = combat.combatant;
+  game.users = [game.user];
+  game.user.isGM = false;
+  game.time = { serverTime: 1000 };
+  let refresh, cleared = false;
+  t.mock.method(globalThis, "setInterval", callback => { refresh = callback; return 123; });
+  t.mock.method(globalThis, "clearInterval", () => { cleared = true; });
+  const model = { combat, combatant: doc, token: doc.token.object };
+  await reserve(model, () => true, async valid => {
+    game.time.serverTime += 40000;
+    refresh();
+    await Promise.resolve();
+    assert.equal(doc.getFlag("", "actionLease").until, 161000);
+    assert.ok(valid());
+    doc.actor.isOwner = false;
+    refresh();
+    assert.equal(valid(), false);
+    assert.equal(cleared, true);
+    await doc.setFlag("", "actionLease", { id: "replacement" });
+  });
+  assert.equal(doc.getFlag("", "actionLease").id, "replacement");
+});

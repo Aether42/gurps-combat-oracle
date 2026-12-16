@@ -1,4 +1,4 @@
-import { epoch, online, reserve } from "./turn-sync.mjs";
+import { activeLease, epoch, online, planOwner, reserve } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { maneuverLabel } from "./gurps.mjs";
 import { effectRows } from "./turn-checklist.mjs";
@@ -6,7 +6,7 @@ import { maneuverProgress } from "./maneuver-effects.mjs";
 import { injuryView } from "./injury.mjs";
 import { waitControls, transition } from "./wait.mjs";
 import { defenseView, respondDefense } from "./active-defense.mjs";
-import { resistanceRows } from "./resistance.mjs";
+import { resistanceRows, resolveResistance } from "./resistance.mjs";
 import { contestRows, contestAction } from "./contests.mjs";
 import { grappleState, changeHold } from "./grapple-state.mjs";
 import { canSetReadiness, isReady, setReadiness } from "./readiness.mjs";
@@ -39,6 +39,19 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
   function detail(label, value, controls = []) {
     if (advanced) details.push({ label, value, controls });
   }
+  const owner = planOwner(combat, doc);
+  const lease = activeLease(combat, doc);
+  const offline = doc.hasPlayerOwner && actor?.testUserPermission && game.users?.some
+    && !game.users.some(user => user.active && !user.isGM && actor.testUserPermission(user, "OWNER"));
+  if (offline && active) alerts.push("No player owner online");
+  if (lease) detail("Action in progress", game.users?.get?.(lease.user)?.name || "Another session");
+  if (owner) {
+    const user = game.users?.find?.(user => user.id === owner.user);
+    const lost = !user?.active || (!user.isGM && actor?.testUserPermission?.(user, "OWNER") === false);
+    if (lost) alerts.push("Turn owner unavailable");
+    detail("Confirmed turn", user?.name || "Owner unavailable",
+      [button("Release turn", "cleanup", "planOwner", owner.id, owner.user, lost)]);
+  }
   const timers = new Map(sharedTimers(combat, doc).map(timer => [timer.id, timer]));
   for (const item of localTimers?.(combat, doc) ?? []) timers.set(item.id, item);
   for (const timer of timers.values()) {
@@ -68,24 +81,40 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
     }
     // Only the source needs to build the request. The defender's alert is added below.
     const defense = defenseView(model, null, doc);
+    const previous = doc.getFlag?.(MODULE_ID, "defenseRequest");
+    if (combat.started && !defense && previous?.id) {
+      detail("Expired defense", "Earlier initiative", [button("Clear defense", "cleanup", "defenseRequest", previous.id)]);
+    }
     if (defense) {
       if (defense.pending) defenderId = defense.targetId;
       if (defense.pending || defense.unavailable) alerts.push(defense.unavailable ? "Defense unavailable" : "Awaiting defense");
       const rule = (label, op) => button(label, "defense", op, defense.id, defense.result, defense.ruling);
       detail("Defense", defense.unavailable ? "Unavailable" : `${defense.name} · ${defense.status}`,
-        defense.unavailable ? [] : defense.ruling ? [rule("Clear ruling", "reset")] : [rule("Hit", "hit"), rule("Defended", "defended")]);
+        defense.unavailable ? [button("Clear defense", "cleanup", "defenseRequest", defense.id)] :
+          defense.ruling ? [rule("Clear ruling", "reset")] : [rule("Hit", "hit"), rule("Defended", "defended")]);
     }
     for (const row of resistanceRows(model, index?.resistances.get(doc.id))) {
       if (!row.incoming || row.respond) alerts.push(row.status);
-      detail("Spell resistance", row.status, [button("Review", "planner", "resistance")]);
+      const controls = [button("Review", "planner", "resistance")];
+      if (!row.incoming) {
+        const rule = (label, op) => button(label, "resistance", op, row.id, row.key);
+        if (row.result === "unavailable") controls.push(button("Clear resistance", "cleanup", "spellResistance", row.id, row.key));
+        else if (row.ruling) controls.push(rule("Clear spell ruling", "reset"));
+        else controls.push(rule("Spell succeeds", "applied"), rule("Resisted", "resisted"));
+      }
+      detail("Spell resistance", row.status, controls);
     }
     for (const contest of contestRows(model, index?.contests.get(doc.id))) {
       if (contest.canReply) alerts.push("Contest response");
-      if (contest.review) alerts.push(contest.review);
+      if (contest.review) {
+        alerts.push(contest.review);
+        detail(contest.label, contest.review, [button("Review", "planner", "contests")]);
+      }
       if (contest.incoming) continue;
       if (contest.unavailable || contest.result === "pending" || contest.repeat) alerts.push(contest.verdict || "Contest unavailable");
-      const rule = (label, op) => button(label, "contest", op, contest.id, contest.result, contest.override);
-      detail(contest.label || "Contest", contest.verdict || "Unavailable", contest.unavailable ? [] :
+      const rule = (label, op) => button(label, "contest", op, contest.id, contest.result, contest.override, contest.revision);
+      detail(contest.label || "Contest", contest.verdict || "Unavailable", contest.unavailable ?
+        [button("Clear contest", "cleanup", "contest", contest.id)] :
         contest.override ? [rule("Clear ruling", "reset")] : [rule("Source wins", "first"), rule("Opponent wins", "second"), rule("Tie", "tie")]);
     }
     if (advanced) {
@@ -120,7 +149,7 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
     initiative: doc.initiative ?? "—", hp: meter(HP), fp: meter(FP), maneuver: maneuverLabel(conditions?.maneuver),
     posture: conditions?.posture?.replaceAll?.("_", " ") || "—", conditions: [...(actor?.statuses ?? [])].filter(id => id !== "maneuver").join(" · "),
     status: doc.defeated ? "Defeated" : active ? "Acting" : !doc.hasPlayerOwner ? "NPC" : ready ? "Ready" : "Unready",
-    defenderId, alerts, details, nav, unavailable: !model };
+    defenderId, alerts, details, nav, offline, unavailable: !model };
   return { row, model, actor };
 }
 
@@ -170,6 +199,9 @@ export function dashboardData(combat, advanced, attention, localTimers) {
   for (const defense of rows) if (defense.defenderId) {
     rows.find(row => row.id === defense.defenderId)?.alerts.push(`Defend against ${defense.name}`);
   }
+  for (const row of rows) {
+    if (row.offline && row.alerts.length && !row.active) row.alerts.push("No player owner online");
+  }
   const pending = rows.filter(row => row.alerts.length);
   return { combatId: combat.id, round: combat.round, activeName: combat.started && source?.name,
     total: rows.length, pending: pending.length, advanced, attention, rows: attention ? pending : rows };
@@ -194,16 +226,34 @@ export async function dashboardAction(combat, data, advanced, openPlanner) {
     if (kind === "planner") await openPlanner(model.token, operation);
     return true;
   }
-  if (!model) return applyCommand({ combat, combatant: doc }, actor, kind, operation, id, revision);
-  return reserve(model, () => {
-    if (!game.user.isGM || game.combats.active !== combat || !combat.active || !combat.combatants.contents.includes(doc)) return false;
+  const current = () => {
+    if (!online() || !game.user.isGM || game.combats.active !== combat || !combat.active || !combat.combatants.contents.includes(doc)) return false;
     const latest = rowFor(combat, doc, targetsFor(combat), advanced).row;
     return latest.details.some(detail => detail.controls.some(item => item.code === data.code));
-  }, () => applyCommand(model, actor, kind, operation, id, revision));
+  };
+  if (kind === "cleanup") {
+    if (activeLease(combat, doc)) return false;
+    const release = operation === "planOwner";
+    const approved = await foundry.applications.api.DialogV2.confirm({
+      window: { title: command.label }, rejectClose: false,
+      content: release ? "<p>Check chat, movement and balances first. Releasing discards the confirmed queue and permits a new confirmation. Completed actions and costs stay in place.</p>"
+        : "<p>Remove this unavailable request? Resolve any outstanding consequences at the table. Previous costs and conditions stay in place.</p>",
+      yes: { label: command.label }, no: { label: "Keep" }
+    });
+    if (approved !== true || !current() || activeLease(combat, doc)) return false;
+  }
+  if (!model) return applyCommand({ combat, combatant: doc }, actor, kind, operation, id, revision);
+  return reserve(model, current, () => applyCommand(model, actor, kind, operation, id, revision));
 }
 
 async function applyCommand(model, actor, kind, operation, id, revision) {
   const { combat, combatant: doc } = model;
+  if (kind === "cleanup") {
+    if (doc.getFlag(MODULE_ID, operation)?.id !== id) return false;
+    await doc.unsetFlag(MODULE_ID, operation);
+    return !doc.getFlag(MODULE_ID, operation);
+  }
+  if (kind === "resistance") return Boolean(await resolveResistance(() => model, { id, operation, key: revision }));
   if (kind === "ready") return setReadiness(doc, operation === "on");
   if (kind === "stun") {
     await actor.toggleStatusEffect("stun", { active: operation === "on" });

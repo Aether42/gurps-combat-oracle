@@ -172,7 +172,7 @@ export function contestRows(model, sources = model.combat.combatants.contents) {
     const action = actions.find(item => item.id === request.action);
     const mode = MODES.find(item => item.id && item.id === request.mode);
     const row = { id: request.id, source, target, incoming, canClose: !incoming || game.user.isGM };
-    if (!other || !first || !action || !mode) {
+    if (!other || !first || !action || !mode || (request.branch ?? "") !== branch(combat)) {
       if (!incoming) rows.push({ ...row, unavailable: true });
       continue;
     }

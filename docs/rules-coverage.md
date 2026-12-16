@@ -1,8 +1,8 @@
-# GCO rules coverage · dev.37
+# GCO rules coverage · dev.38
 
 This audit follows a player from drafting a turn to resolving the result. It covers the workflows exposed by GCO and the gaps reported during play. It measures implementation against the [module guide](../README.md) and repository tests. It does not certify every GURPS rule, supplement or Game Aid configuration.
 
-**Dev.37 links public resistance checks to spell timers and compares forecasts with reported Game Aid scores.** Next priority is live multiplayer reliability.
+**Dev.38 adds cross-tab recovery and GM intervention for stranded turns and requests.** The three-profile Chrome check used simulated documents. Live Foundry testing remains open.
 
 ## Reading the inventory
 
@@ -12,7 +12,7 @@ Of 39 workflows, 24 are implemented, 8 are partial, none are missing, 4 belong t
 
 ### Planning and initiative
 
-| Workflow | Status | What happens in dev.37 |
+| Workflow | Status | What happens in dev.38 |
 |---|---|---|
 | Maneuver selection and confirmation | Implemented | Reads the active registry, applies the chosen maneuver and checks the reported result. Custom entries can lack dedicated actions. |
 | Private drafts, favorites and repeat | Implemented | Restores inputs and checks target availability. Saved plans do not replay completed rolls. |
@@ -25,13 +25,13 @@ Of 39 workflows, 24 are implemented, 8 are partial, none are missing, 4 belong t
 | Wait triggers and approvals | Implemented | Manual, assisted and GM approval modes support declared triggers, off-turn responses and resets. |
 | Defense and damage after a Wait hit | Implemented | An opted-in public hit links to a separate request and off-turn damage review. Resolve it before advancing initiative. |
 | Checklist and end-turn review | Implemented | Tracks reminders and rechecks pending steps, including changed shared outcomes, before advancing. |
-| Recovery and concurrent owners | Partial | Same-tab checkpoints and temporary reservations reduce repeats. Interrupted actions still require chat and balance checks. **QA** |
+| Recovery and concurrent owners | Partial | Turn markers, renewable reservations and browser checkpoints reduce repeats. The GM can release a stranded turn. Interrupted or concurrent writes still require chat and balance checks. **QA** |
 
 Evidence • [Planner](../scripts/planner.mjs) · [Queue](../scripts/action-queue.mjs) · [Wait](../scripts/wait.mjs) · [Turn synchronization](../scripts/turn-sync.mjs) · [Movement tests](../test/movement.test.mjs) · [Saved plan tests](../test/saved-plans.test.mjs) · [Turn flow tests](../test/turn-flow.test.mjs)
 
 ### Attacks, defenses and resources
 
-| Workflow | Status | What happens in dev.37 |
+| Workflow | Status | What happens in dev.38 |
 |---|---|---|
 | Forecast and modifier handoff | Implemented | Combines sheet values, location, movement, range, choices and bucket entries. A matching tagged line counts once, and item paths match exactly. |
 | Native modifier recognition | Partial | Recognizes localized keys, custom tags and overlapping attack penalties. Advanced compares reported public scores. Unrecognized labels and private modifiers require review. |
@@ -49,7 +49,7 @@ Evidence • [Option registry](../scripts/gurps.mjs) · [Modifiers](../scripts/a
 
 ### Contests, grappling and injury
 
-| Workflow | Status | What happens in dev.37 |
+| Workflow | Status | What happens in dev.38 |
 |---|---|---|
 | Shared contests | Implemented | Quick and Regular modes support responses, retries, ties and GM rulings. Private roll settings are rechecked before publishing dice results. |
 | Feint to defense | Implemented | Confirm a table-approved penalty for one opponent and one shared follow-up. The initiator can clear it or let it expire. |
@@ -66,7 +66,7 @@ Evidence • [Contests](../scripts/contests.mjs) · [Holds](../scripts/grapple-s
 
 ### Spells and reference material
 
-| Workflow | Status | What happens in dev.37 |
+| Workflow | Status | What happens in dev.38 |
 |---|---|---|
 | Casting and concentration | Implemented | Consecutive turns, target changes, interruptions, measured times and manual overrides feed the casting plan. |
 | Spell resistance handoff | Implemented | Public margin requests, target rolls or waivers and GM rulings feed a single caster confirmation before a timer starts. |
@@ -81,8 +81,9 @@ Evidence • [Casting](../scripts/spellcasting.mjs) · [Resistance](../scripts/r
 
 | Order | Proposed work | Acceptance check |
 |---|---|---|
-| 38A | Check multiplayer resistance and costs | Use separate caster, target and GM clients. Test waiver, GM override, reconnect, simultaneous replies and lost drafts. Verify one charge and at most one timer. |
-| 38B | Verify native roll details in live play | Compare localized tags, custom entries, hidden modifiers and multi-attack rolls against chat and the Advanced comparison. |
+| 39 | Review dashboard performance and planner density | Measure refresh work in crowded encounters and check that Basic surfaces the next decision at narrow widths. |
+| Live QA | Check multiplayer resistance and costs | Use separate caster, target and GM clients. Test waiver, GM override, reconnect, simultaneous replies and lost drafts. Verify one charge and at most one timer. |
+| Live QA | Verify native roll details in live play | Compare localized tags, custom entries, hidden modifiers and multi-attack rolls against chat and the Advanced comparison. |
 | QA | Run before beta and after each shared workflow change | Follow the [three-session checklist](../README.md#three-session-multiplayer-check) in a test world. Include a refresh, permission change and initiative rollback. Compare chat, sheet balances and shared flags on all clients. |
 
 For regression testing, run `node --test` from the repository root. The fixtures exercise module logic and simulated documents. Confirm native dialog behavior, network timing and real sheet updates in Foundry separately.
