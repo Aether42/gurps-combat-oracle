@@ -11,9 +11,9 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.34
+## First turn in dev.35
 
-See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.35–37.
+See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.36–37.
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -122,10 +122,11 @@ The GM sets **Wait triggers** in world settings.
 | Assisted (default) | Supported events prompt the waiting player. Manual declaration is also available. |
 | GM approval | Detected events and player declarations need **Approve trigger**. A GM declaration counts as approval. |
 
-1. For **Attack**, select the sheet entry, hit location and a signed modifier. The target may still be out of range when you plan. Confirm Wait, then end your turn normally. This saves the response separately from your next draft. The shared combatant flag includes the trigger, condition, target ID, response type and status. Keep private information out of the condition. The attack selection, modifier, location and inventory link stay in your browser draft.
+1. For **Attack**, select the sheet entry, hit location and a signed modifier. The target may still be out of range when you plan. Confirm Wait, then end your turn normally. This saves the response separately from your next draft. The shared combatant flag includes the trigger, condition, target ID, response type and status. Keep private information out of the condition. The attack selection, modifier, location and inventory link stay in your browser draft. For a visible combatant, enable **Request defense and review damage on a public hit** before confirming Wait to link the reaction to shared defense. This opt-in includes damage review even when **Guide damage rolls** is off.
 2. On a possible trigger, select the waiting token and open GCO. For GM review, the GM selects that token too. Choose **Keep waiting** for a false alarm or **Dismiss Wait** to abandon the response. The GM can also mark a reaction resolved. The event observer runs on the user’s connected client in the relevant scene. If a hook is missed, use **Declare trigger**.
-3. **Confirm & roll** checks the target, range, readiness, resources and sheet again before opening the Game Aid attack. Resolve defense and damage at the table. A canceled roll leaves the response available. For **Ready**, open the sheet and complete the action there. For Ready or a table ruling, choose **Resolved at table** when finished.
-4. Reactions never advance initiative or pause another player’s movement. Coordinate the interruption at the table. An unused Wait expires at the waiting combatant’s next initiative, even across a round boundary. If a client disconnects during a reaction, check chat before the GM resolves or resets it.
+3. **Confirm & roll** checks the target, range, readiness, resources and sheet again before opening the Game Aid attack. With sharing off, resolve defense and damage at the table. A canceled roll leaves the response available. For **Ready**, open the sheet and complete the action there. For Ready or a table ruling, choose **Resolved at table** when finished.
+4. With sharing on, a verified public hit opens an incoming **Wait** request for the defender. A critical hit bypasses the defense prompt. After **Hit**, return to the waiting token in the original tab to roll or skip damage. **Defended** suppresses damage. A GM can correct the result before damage. Reopening a pending review in the same tab does not repeat the attack or costs.
+5. Reactions never advance initiative or pause another player’s movement. Coordinate the interruption at the table. An unused Wait expires at the waiting combatant’s next initiative, even across a round boundary. If a client disconnects during a reaction, check chat before the GM resolves or resets it.
 
 ### Active defense requests
 
@@ -140,7 +141,7 @@ GCO checks the active maneuver, available sheet scores and Game Aid limits. It d
 - **Repeat parry** multiplies the editable penalty by the recorded parry count. Only enable it when those uses apply to this parry. Check item-specific penalties in the Game Aid dialog. GCO holds back the extra penalty when it detects an existing penalty with automatic tags enabled.
 - **Posture** and **Other defense** take signed whole numbers. Other defense always adds to the forecast. These edits apply only to this request in this browser. Native dialog choices and item-specific adjustments can change the final score.
 
-Requests use shared encounter flags independently of plan whispers. They store participant IDs, whether the attack is ranged, the attack outcome and defense adjustments, the response, retreat source and use counts. GCO does not copy private sheet scores into those flags. Closing a request removes it from the planner. The latest response stays on the defender for tracking.
+Requests use shared encounter flags independently of plan whispers. They store participant IDs, whether the attack is ranged, the attack outcome and defense adjustments, the response, retreat source and use counts. GCO does not copy private sheet scores into those flags. Closing a request removes it from the planner. Each source has its own request. The defender keeps distinct replies for overlapping requests during the current turn and use counts for the defense cycle. Finish Wait damage before advancing initiative.
 
 ### Judo and grappling
 
@@ -158,7 +159,14 @@ The GM can select **Basic Set** (default), **Martial Arts**, or **Technical Grap
 3. Use public rolls for shared contests. If the roll becomes private before the result is saved, GCO leaves it unpublished. The opponent’s owner or GM selects the responding token and opens GCO. Under **Contests**, enter the effective score including modifiers and choose **Roll response**, even off turn. The GM can respond for an NPC.
 4. Both participants see the rolls, margins and result. Quick Contests compare success, then margins. Equal margins with the same success status tie. In a Regular Contest, when both succeed or both fail, the initiator can choose **Roll next attempt** when the table is ready. This starts a fresh pair of rolls.
 5. Use **GM ruling** to choose either winner or a tie, or clear the ruling to restore the calculated result. Check special cases and action-specific effects at the table. For a winning Grapple or Break Free, select the holder to **Confirm grapple** or **Confirm release**. A ruling never changes a hold by itself. Changing a ruling after applying a hold requires a manual correction.
-6. The initiator or GM can **Close contest** to clear the panel and allow a new request. Each combatant can initiate one open contest and respond to several. Requests survive reloads. A closed request’s last reply can remain on the responding combatant until replaced. No contest advances initiative, applies a Feint penalty or adjusts control points automatically. A winning Feint, Judo Throw or Takedown now includes a reminder of what the table still needs to resolve.
+6. The initiator or GM can **Close contest** to clear the panel and allow a new request. Each combatant can initiate one open contest and respond to several. Requests survive reloads. A closed request’s last reply can remain on the responding combatant until replaced. No contest advances initiative or adjusts control points automatically. A winning Judo Throw or Takedown includes a reminder of what the table still needs to resolve.
+
+### Carry a Feint into defense
+
+1. Win a shared Feint contest. Agree on the penalty with the GM. On the initiating token, enter the positive amount under **Penalty** and choose **Confirm Feint**. The planner shows the opponent, signed adjustment and expiry. The encounter stores the confirmed amount. Only one Feint can be pending per initiator.
+2. Use **Request defense on success** for the follow-up. For a queued All-Out Attack (Feint), enable it **before adding the follow-up attack**, and confirm the Feint before choosing **Resume**. Closing a contest preserves the confirmed adjustment. Closing before the queue accepts the contest result still interrupts that step.
+3. GCO applies the penalty to the next shared attack by this initiator against this opponent. Another target, a Wait reaction or a canceled roll leaves it available. A completed attempt spends it even on a miss. A matching native Feint entry takes precedence. Check the defense breakdown before rolling.
+4. GCO keeps a standalone Feint through the end of the initiator’s next turn. An All-Out Attack (Feint) adjustment lasts through the current turn. Rewinding initiative, changing the GM ruling or choosing **Clear Feint** invalidates the pending adjustment. Once a defense request exists, handle later corrections on that request. For a private or table-managed follow-up, apply the agreed adjustment manually and clear it here.
 
 ### Active grapples
 
@@ -320,6 +328,8 @@ Use a test encounter with a GM dashboard and two players in separate browser pro
 3. Repeat with a shared contest. Refresh while waiting, answer once and verify that the queue follows the recorded result.
 4. Arm a Wait, advance normally and check that it survives until the waiting actor's next turn. Repeat, then rewind initiative. Check that old prompts and GM controls cannot apply to the revisited turn.
 5. Try simultaneous actions as the GM and one owner. Check chat, conditions and balances for duplicates. Hide a target or revoke ownership while a prompt is open and check that stale controls cannot execute.
+6. Give A a confirmed Feint against B. Cancel the first follow-up and retry. Verify the penalty appears once in B’s defense and is gone from A’s next request.
+7. Arm a shared Wait for A. During B’s turn, trigger it and answer as B. On a hit, refresh A’s tab and resolve damage. Check that B still has initiative and that the resource balance changed only once.
 
 ## Two-combatant QA walkthrough
 

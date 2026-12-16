@@ -57,12 +57,20 @@ export async function reserve(model, current, action) {
   }
 }
 
-const storageKey = model => model.key + ":execution";
+const storageKey = (model, reaction) => model.key + (reaction ? ":reaction" : ":execution");
 const identity = actor => actor?.uuid || actor?.id;
 
 export function checkpoint(model, applied, run, hit, movement, interrupted) {
   const { combat, key, turn, token } = model;
-  if (turn !== applied?.turn || turnStamp(combat, key) !== turn || !identity(token.actor)) return;
+  if (turnStamp(combat, key) !== turn || !identity(token.actor)) return;
+  const reaction = combat.combatant?.id !== model.combatant.id;
+  if (reaction) {
+    if (hit?.turn !== turn || !hit.reaction) {
+      try { globalThis.sessionStorage?.removeItem?.(storageKey(model, true)); } catch { /* Storage unavailable */ }
+      return;
+    }
+    applied = { maneuver: "wait", guided: true, rolled: [] };
+  } else if (turn !== applied?.turn) return;
   const record = { turn, actor: identity(token.actor), token: token.id, maneuver: applied.maneuver,
     guided: applied.guided, rolled: [...applied.rolled], interrupted,
     movement: movement?.turn === turn ? movement : null };
@@ -72,19 +80,19 @@ export function checkpoint(model, applied, run, hit, movement, interrupted) {
   }
   if (hit?.turn === turn) {
     const { id, step, formula, bonus, half, manual, defense, index } = hit;
-    record.hit = { id, step, formula, bonus, half, manual, defense, index, recipient: identity(hit.recipient) };
+    record.hit = { reaction: hit.reaction, id, step, formula, bonus, half, manual, defense, index, recipient: identity(hit.recipient) };
   }
   try {
-    globalThis.sessionStorage?.setItem(storageKey(model), JSON.stringify(record));
+    globalThis.sessionStorage?.setItem(storageKey(model, reaction), JSON.stringify(record));
   } catch (error) {
     console.warn("GCO could not save turn progress", error);
   }
 }
 
-export function recover(model) {
+export function recover(model, reaction = false) {
   const { turn, token, targets } = model;
   try {
-    const data = JSON.parse(globalThis.sessionStorage?.getItem(storageKey(model)) || "null");
+    const data = JSON.parse(globalThis.sessionStorage?.getItem(storageKey(model, reaction)) || "null");
     if (!data || data.turn !== turn || !data.actor || data.actor !== identity(token.actor) || data.token !== token.id
       || data.maneuver !== token.actor.system.conditions.maneuver || !Array.isArray(data.rolled)) return;
     const { maneuver, guided, rolled, movement, interrupted } = data;

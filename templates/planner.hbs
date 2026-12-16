@@ -230,14 +230,15 @@
             {{#if dismiss}}<button type="button" class="gco-link" data-action="waitAction" data-operation="dismiss" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Dismiss Wait</button>{{/if}}
           </div>
         {{else if ../paused}}<small>Resume play to respond.</small>{{/if}}
-        <small class="gco-muted">Expires at your next turn. Resolve defense and damage separately.</small>
+        <small class="gco-muted">Expires at your next turn. {{#if shared}}A public hit requests defense and opens damage review if it lands.{{else}}Resolve defense and damage separately.{{/if}}</small>
       </section>
     {{/with}}
-    {{#with defenseRequest}}
+    {{#each defenses}}
       <section class="gco-grapple gco-defense" data-section="defense" aria-label="Active defense" tabindex="-1">
-        <h3>{{#if incoming}}Incoming attack{{else}}Active defense{{/if}}</h3>
+        <h3>{{#if reaction}}Wait · {{/if}}{{#if incoming}}Incoming attack{{else}}Active defense{{/if}}</h3>
         {{#if unavailable}}<p>Opponent unavailable.</p>{{else}}
           <div><b>{{name}}</b> · <strong role="status">{{status}}</strong></div>
+          {{#if feint}}<small>Feint · −{{feint}} to defense</small>{{/if}}
           <small class="gco-muted">Attack succeeded{{#if critical}} · critical{{/if}}{{#if response}} · {{response}}{{/if}}{{#if ruling}} · GM ruling{{/if}}</small>
           {{#if canReply}}
             <div class="gco-compare-inputs">
@@ -276,16 +277,23 @@
           {{/if}}
         {{/if}}
         {{#if canClose}}
-          {{#if ../damageReview.shared}}
+          {{#if (eq ../damageReview.defense id)}}
           <small>Roll or skip damage below before closing this request.</small>
           {{else}}
-          {{#if ../queue.defense}}<small>Use Next or Resume to keep this result in the queue.</small>{{/if}}
+          {{#if (eq ../queue.defense id)}}<small>Use Next or Resume to keep this result in the queue.</small>{{/if}}
           <button type="button" class="gco-link" data-action="defend" data-operation="close" data-id="{{id}}" {{#unless ../contestEditing}}disabled{{/unless}}>Close request</button>
           {{/if}}
         {{/if}}
       </section>
-    {{/with}}
+    {{/each}}
 
+    {{#with feintAdjustment}}
+      <section class="gco-grapple" data-section="feintAdjustment" aria-label="Confirmed Feint">
+        <h3>Feint · {{name}} · −{{amount}} to defense</h3>
+        <small>Next attack against this opponent with Request defense enabled. Expires at the end of your turn in round {{until}}. A miss spends it.</small>
+        <button type="button" class="gco-link" data-action="contest" data-operation="clearFeint" data-id="{{id}}" data-revision="{{revision}}" {{#unless ../contestEditing}}disabled{{/unless}}>Clear Feint</button>
+      </section>
+    {{/with}}
     {{#if contests.length}}
       <section class="gco-grapple" data-section="contests" aria-label="Contests" tabindex="-1">
         <h3>Contests</h3>
@@ -298,6 +306,13 @@
               <strong role="status">{{verdict}}{{#if override}} · GM ruling{{/if}}</strong>
               {{#if followUp}}<small class="gco-muted">{{followUp}}</small>{{/if}}
               {{#if ../contestEditing}}
+                {{#if canConfirmFeint}}
+                  <div class="gco-points">
+                    <label>Penalty <input type="number" min="1" step="1" aria-label="Agreed Feint penalty, positive amount"></label>
+                    <button type="button" data-action="contest" data-operation="feint" data-id="{{id}}" data-revision="{{revision}}">Confirm Feint</button>
+                  </div>
+                  <small>Enter a positive amount for the next shared attack against {{other.name}}. Valid through your turn in round {{until}}.</small>
+                {{/if}}
                 {{#if canReply}}
                   <small>Include all modifiers. Your score and 3d6 roll are shared with the encounter.</small>
                   <div class="gco-points">
@@ -573,6 +588,9 @@
             <label>Modifier<input type="number" step="1" name="wait.modifier" value="{{input.modifier}}" {{#unless ../editing}}disabled{{/unless}}></label>
           {{/if}}
         </div>
+        {{#if isAttack}}
+          <label class="gco-grapple-switch"><input type="checkbox" name="wait.requestDefense" {{#if input.requestDefense}}checked{{/if}} {{#unless ../editing}}disabled{{/unless}}> Request defense and review damage on a public hit</label>
+        {{/if}}
         {{#if reason}}<p class="gco-missing">{{reason}}</p>{{/if}}
         <small>Confirmation shares the trigger, condition, target ID and response type. The table checks the condition. GCO never rolls automatically.</small>
       </section>
@@ -1033,6 +1051,7 @@
         <div class="gco-confirm-actions"><button type="button" data-action="cancel">Keep editing</button><button type="button" class="gco-primary" data-action="confirm">{{#if paused}}Confirm maneuver{{else if automatic}}Execute plan{{else}}Confirm maneuver{{/if}}</button></div>
       </section>
     {{else}}
+      {{#unless damageReview.reaction}}
       <footer class="gco-footer">
         {{#if navigation.next}}{{#if editing}}<button type="button" class="gco-link" data-action="jump" data-id="{{navigation.next.id}}">{{navigation.next.hint}} →</button>{{else}}<span role="status">{{status}}</span>{{/if}}
         {{else if uiView.showStatus}}<span class="gco-muted" role="status">{{status}}</span>{{/if}}
@@ -1040,6 +1059,7 @@
         {{#unless confirmed}}{{#if uiView.showUse}}<button type="button" class="gco-primary" data-action="use" data-tooltip="Review your plan before applying it." {{#unless canUse}}disabled{{/unless}}>Review plan</button>{{/if}}{{/unless}}
         {{#unless confirmed}}{{#if canEndTurn}}<button type="button" data-action="endTurn" data-turn="{{turn}}" data-tooltip="Skip confirmation and advance initiative">End turn</button>{{/if}}{{/unless}}
       </footer>
+      {{/unless}}
     {{#if damageReview}}
       <div class="gco-forecast gco-damage" role="status">
         <strong>{{#if damageReview.number}}Step {{damageReview.number}} · {{/if}}{{#if damageReview.shared}}Hit{{else}}Attack succeeded{{/if}} · {{damageReview.target}} · {{damageReview.location}}</strong>
@@ -1085,9 +1105,9 @@
     <section class="gco-execute" data-section="execute" aria-label="Execute plan">
       <div class="gco-action-row">
         {{#if damageReview}}
-          <button class="gco-primary" type="button" data-action="resolveDamage" data-operation="roll" data-id="{{damageReview.id}}" {{#if damageReview.reason}}disabled{{else}}{{#unless canExecute}}disabled{{/unless}}{{/if}}>Roll damage</button>
-          {{#unless damageReview.shared}}<button type="button" data-action="resolveDamage" data-operation="defended" data-id="{{damageReview.id}}" {{#unless canExecute}}disabled{{/unless}}>Defended</button>{{/unless}}
-          <button type="button" data-action="resolveDamage" data-operation="skip" data-id="{{damageReview.id}}" {{#unless canExecute}}disabled{{/unless}}>Skip damage</button>
+          <button class="gco-primary" type="button" data-action="resolveDamage" data-operation="roll" data-id="{{damageReview.id}}" {{#if damageReview.reason}}disabled{{else}}{{#unless canResolveDamage}}disabled{{/unless}}{{/if}}>Roll damage</button>
+          {{#unless damageReview.shared}}<button type="button" data-action="resolveDamage" data-operation="defended" data-id="{{damageReview.id}}" {{#unless canResolveDamage}}disabled{{/unless}}>Defended</button>{{/unless}}
+          <button type="button" data-action="resolveDamage" data-operation="skip" data-id="{{damageReview.id}}" {{#unless canResolveDamage}}disabled{{/unless}}>Skip damage</button>
         {{else}}
         {{#if queue.pending}}
           {{#if queue.running}}

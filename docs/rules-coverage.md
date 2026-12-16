@@ -1,18 +1,18 @@
-# GCO rules coverage · dev.34
+# GCO rules coverage · dev.35
 
 This audit follows a player from drafting a turn to resolving the result. It covers the workflows exposed by GCO and the gaps reported during play. It measures implementation against the [module guide](../README.md) and repository tests. It does not certify every GURPS rule, supplement or Game Aid configuration.
 
-**The biggest interruption is the handoff between rolls.** A queue can wait for a Feint result, but the table still carries its effect into defense. A successful Wait reaction ends before the shared defense and damage workflow. Prioritize those two handoffs in dev.35.
+**Dev.35 connects two previously separate workflows.** An agreed Feint adjustment can carry into the next shared defense. A Wait reaction can request defense and continue to damage without taking initiative. The next priorities are grappling consequences and injury exceptions.
 
 ## Reading the inventory
 
 Each row describes one observable behavior. **Implemented** means that behavior is available. **Partial** means one or more steps still need assistance. **Missing** identifies a proposed capability with no current workflow. **Game Aid responsibility** marks an intentional integration boundary. **Intentionally manual** marks a table decision. The last two categories do not count as unfinished work.
 
-Of 39 workflows, 21 are implemented, 8 are partial, 3 are missing, 4 belong to the Game Aid or Foundry, and 3 are intentionally manual. These counts describe this inventory only.
+Of 39 workflows, 23 are implemented, 8 are partial, 1 is missing, 4 belong to the Game Aid or Foundry, and 3 are intentionally manual. These counts describe this inventory only.
 
 ### Planning and initiative
 
-| Workflow | Status | What happens in dev.34 |
+| Workflow | Status | What happens in dev.35 |
 |---|---|---|
 | Maneuver selection and confirmation | Implemented | Reads the active registry, applies the chosen maneuver and checks the reported result. Custom entries can lack dedicated actions. |
 | Private drafts, favorites and repeat | Implemented | Restores inputs and checks target availability. Saved plans do not replay completed rolls. |
@@ -23,7 +23,7 @@ Of 39 workflows, 21 are implemented, 8 are partial, 3 are missing, 4 belong to t
 | Aim, Evaluate and Concentrate | Implemented | Shows native progress, tracks interruptions and offers a pending concentration check. |
 | Ready and Suppression Fire | Game Aid responsibility | The maneuver action opens the sheet. GCO tracks local readiness separately. |
 | Wait triggers and approvals | Implemented | Manual, assisted and GM approval modes support declared triggers, off-turn responses and resets. |
-| Defense and damage after a Wait hit | Missing | The reaction reports success. The table handles defense and damage separately. **35B** |
+| Defense and damage after a Wait hit | Implemented | An opted-in public hit links to a separate request and off-turn damage review. Resolve it before advancing initiative. |
 | Checklist and end-turn review | Implemented | Tracks reminders and rechecks pending steps, including changed shared outcomes, before advancing. |
 | Recovery and concurrent owners | Partial | Same-tab checkpoints and temporary reservations reduce repeats. Interrupted actions still require chat and balance checks. **QA** |
 
@@ -31,7 +31,7 @@ Evidence • [Planner](../scripts/planner.mjs) · [Queue](../scripts/action-queu
 
 ### Attacks, defenses and resources
 
-| Workflow | Status | What happens in dev.34 |
+| Workflow | Status | What happens in dev.35 |
 |---|---|---|
 | Forecast and modifier handoff | Implemented | Combines sheet values, location, movement, range, choices and bucket entries. A matching tagged line counts once, and item paths match exactly. |
 | Native modifier recognition | Partial | Known labels suppress overlapping planned adjustments. Translated, custom and private modifiers still need comparison with the native dialog. **37A** |
@@ -49,10 +49,10 @@ Evidence • [Option registry](../scripts/gurps.mjs) · [Modifiers](../scripts/a
 
 ### Contests, grappling and injury
 
-| Workflow | Status | What happens in dev.34 |
+| Workflow | Status | What happens in dev.35 |
 |---|---|---|
 | Shared contests | Implemented | Quick and Regular modes support responses, retries, ties and GM rulings. Private roll settings are rechecked before publishing dice results. |
-| Feint to defense | Missing | The queue can branch on a contest result. A follow-up reminder leaves the actual defense adjustment to the GM. **35A** |
+| Feint to defense | Implemented | Confirm a table-approved penalty for one opponent and one shared follow-up. The initiator can clear it or let it expire. |
 | Grappling ruleset selection | Implemented | Basic Set, Martial Arts and Technical Grappling change guidance, references and available tracking controls. |
 | Hold, pin, arm lock and release | Implemented | Owners can confirm eligible record changes against the original hold revision. Shared records survive turns. |
 | Control points and penalties | Partial | Tracks agreed changes and optional penalties. The table determines the award and confirms applicability. **36A** |
@@ -66,7 +66,7 @@ Evidence • [Contests](../scripts/contests.mjs) · [Holds](../scripts/grapple-s
 
 ### Spells and reference material
 
-| Workflow | Status | What happens in dev.34 |
+| Workflow | Status | What happens in dev.35 |
 |---|---|---|
 | Casting and concentration | Implemented | Consecutive turns, target changes, interruptions, measured times and manual overrides feed the casting plan. |
 | Spell resistance handoff | Missing | No linked resistance request. The caster must resolve resistance separately and dismiss any inapplicable timer. **37B** |
@@ -81,8 +81,6 @@ Evidence • [Casting](../scripts/spellcasting.mjs) · [Maneuver effects](../scr
 
 | Order | Proposed work | Acceptance check |
 |---|---|---|
-| 35A | Carry a confirmed Feint adjustment to defense | Show the affected opponent, amount and expiry. Apply to the agreed follow-up only. Test a ruling change, different target, cancellation and repeated clicks. |
-| 35B | Link a Wait result to a defense request and damage review | Keep initiative with the active combatant. A response must resume the correct reaction once without replaying its roll or spending resources again. |
 | 36A | Review grappling consequences | Show the affected pair, proposed changes and current hold revision. Require confirmation and reject a stale record. Test all three settings. |
 | 36B | Make injury exceptions easier to resolve | Distinguish combined losses, corrections and already applied conditions. Give the GM a clear recovery decision without duplicating shock or changing HP. |
 | 37A | Compare forecast and native dialog across modifier providers | Exercise tags on and off, localized labels, custom tags, overlapping entries, cancellations and multiple rolls. Record unsupported cases explicitly. |

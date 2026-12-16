@@ -1,4 +1,5 @@
-import { branch, epoch } from "./turn-sync.mjs";
+import { currentWait } from "./wait.mjs";
+import { branch, epoch, turnStamp } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { defenseModifier, sheetDefenses } from "./attack-comparison.mjs";
 import { circumstances, nativeDefense, performAttack } from "./attack-modifiers.mjs";
@@ -18,8 +19,13 @@ export function privateRoll(event) {
 }
 
 function current(combat, source, request) {
-  return Boolean(request?.id && combat.active && combat.started && combat.combatant?.id === source.id
-    && epoch(combat) === (request.epoch ?? "") && combat.round === request.round && combat.turn === request.turn);
+  if (!request?.id || !combat.active || !combat.started || epoch(combat) !== (request.epoch ?? "")
+    || combat.round !== request.round || combat.turn !== request.turn) return false;
+  if (!request.reaction) return combat.combatant?.id === source.id;
+  if (combat.combatant?.id === source.id) return false;
+  const wait = currentWait(combat, source);
+  return wait?.id === request.reaction && ["resolving", "done"].includes(wait.state)
+    && wait.targetId === combat.combatants.contents.find(doc => doc.id === request.targetId)?.token?.object?.id;
 }
 
 function visible(model, other) {
@@ -50,7 +56,7 @@ const signed = value => value > 0 ? `+${value}` : String(value);
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const posturePattern = circumstances.find(field => field.id === "actorPosture").match;
 
-function options(model, request, edits) {
+function options(model, source, request, edits) {
   const actor = model.token.actor;
   const maneuver = actor.system.conditions?.maneuver ?? "";
   const native = model.token.document.getFlag("gurps", "tokenActions") ?? {};
@@ -58,7 +64,7 @@ function options(model, request, edits) {
   const used = counts(model);
   const barred = native.canDefend === false || maneuver.startsWith("aoa_") || ["allout_attack", "allout_aim"].includes(maneuver);
   const retreatReason = barred || maneuver.startsWith("committed_") || maneuver === "move_and_attack" ? "Maneuver prevents retreat"
-    : request.ranged ? "Ranged attack" : used.retreatFrom && used.retreatFrom !== model.combat.combatant.id ? "Already retreated from another attacker" : "";
+    : request.ranged ? "Ranged attack" : used.retreatFrom && used.retreatFrom !== source.id ? "Already retreated from another attacker" : "";
   const settings = game.settings.get("gurps", "use-tagged-modifiers");
   const bucket = GURPS.ModifierBucket?.modifierStack?.modifierList;
   const choices = Object.entries(names).map(([id, label]) => {
@@ -81,6 +87,7 @@ function options(model, request, edits) {
       else parts.push([name, amount]);
     }
     add("attack options", adjustment);
+    add("Feint", -request.feint, has(/\bfeint\b/i));
     add("posture", edits.posture, has(posturePattern));
     add("other", edits.other);
     const fencing = id === "parry" && edits.fencing;
@@ -108,9 +115,19 @@ function options(model, request, edits) {
   return { choices, retreatReason, parries: choices.find(choice => choice.id === "parry").total };
 }
 
-export function defenseView(model, input) {
+export function defenseViews(model, edits) {
+  const rows = [];
+  for (const source of model.combat.combatants.contents) {
+    const request = flag(source, REQUEST);
+    if (!request?.id || (source !== model.combatant && request.targetId !== model.combatant.id)) continue;
+    const row = defenseView(model, edits?.get(request.id), source);
+    if (row) rows.push(row);
+  }
+  return rows;
+}
+
+export function defenseView(model, input, source = model.combat.combatant) {
   const { combat, combatant } = model;
-  const source = combat.combatant;
   const request = flag(source, REQUEST);
   if (!current(combat, source, request)) return null;
   const incoming = source.id !== combatant.id;
@@ -118,7 +135,8 @@ export function defenseView(model, input) {
   const target = combat.combatants.contents.find(item => item.id === request.targetId);
   const other = visible(model, incoming ? source : target);
   if (!other) return incoming ? null : { id: request.id, unavailable: true, canClose: true };
-  const reply = flag(target, REPLY);
+  const last = flag(target, REPLY);
+  const reply = last?.id === request.id ? last : last?.answers?.find?.(item => item.id === request.id);
   const answered = reply?.id === request.id && ["defended", "hit"].includes(reply.result);
   const ruling = ["defended", "hit"].includes(request.ruling) && request.ruling;
   const result = ruling || (request.critical ? "hit" : answered ? reply.result : "pending");
@@ -129,16 +147,16 @@ export function defenseView(model, input) {
     other: Number.isSafeInteger(values.other) ? values.other : 0, retreat: values.retreat === true,
     fencing: values.fencing ?? (canReply && /f$/i.test(model.token.actor.system.equippedparry ?? "")),
     repeat: values.repeat === true, rate: Number.isSafeInteger(values.rate) && values.rate <= 0 ? values.rate : -4 };
-  const preview = canReply ? options(model, request, edits) : { choices: [] };
+  const preview = canReply ? options(model, source, request, edits) : { choices: [] };
   return { id: request.id, incoming, result, pending, canReply, ...preview, edits, name: other.name, targetId: target.id,
-    critical: request.critical, ruling, gm: game.user.isGM, canClose: !incoming || game.user.isGM,
+    reaction: Boolean(request.reaction), feint: request.feint, critical: request.critical, ruling, gm: game.user.isGM, canClose: !incoming || game.user.isGM,
     response: answered ? names[reply.choice] ?? "No defense" : "",
     status: pending ? (incoming ? "Choose your response" : "Waiting for defense")
       : result === "defended" ? "Defended" : "Hit" };
 }
 
 export function defenseResult(model, id) {
-  const row = defenseView(model);
+  const row = defenseView(model, null, model.combatant);
   if (!row || row.incoming || row.unavailable || row.id !== id) return "missing";
   return row.result === "hit" ? "success" : row.result;
 }
@@ -146,16 +164,16 @@ export function defenseResult(model, id) {
 export function requestReason(model) {
   if (!model.draft.requestDefense) return "";
   if (!defenseTarget(model)) return "Choose a visible combatant or turn off Request defense.";
-  const row = defenseView(model);
+  const row = defenseView(model, null, model.combatant);
   if (row?.pending || row?.unavailable) return "Resolve or close the previous defense request first.";
   return "";
 }
 
-export async function sendDefense(model, targetId, roll, critical) {
+export async function sendDefense(model, targetId, roll, critical, reaction = "", feint = 0) {
   if (!model || !targetId || defenseTarget(model)?.id !== targetId || requestReason(model)) return null;
   const { combatant, combat } = model;
   const request = { id: foundry.utils.randomID(), targetId, epoch: epoch(combat), round: combat.round, turn: combat.turn,
-    defenseBonus: roll.defenseBonus, dodgeBonus: roll.dodgeBonus, ranged: roll.ranged === true, critical, ruling: "" };
+    reaction, feint, defenseBonus: roll.defenseBonus, dodgeBonus: roll.dodgeBonus, ranged: roll.ranged === true, critical, ruling: "" };
   if (!current(combat, combatant, request)) return null;
   await combatant.setFlag(MODULE_ID, REQUEST, request);
   return flag(combatant, REQUEST)?.id === request.id ? request.id : null;
@@ -163,9 +181,9 @@ export async function sendDefense(model, targetId, roll, critical) {
 
 export async function respondDefense(live, { id, operation }, event, edits) {
   const model = live();
-  const row = model && defenseView(model, edits);
+  const source = model?.combat.combatants.contents.find(doc => flag(doc, REQUEST)?.id === id);
+  const row = source && defenseView(model, edits, source);
   if (!row || id !== row.id) return false;
-  const source = model.combat.combatant;
   if (operation === "close" && row.canClose) {
     await source.unsetFlag(MODULE_ID, REQUEST);
     return !flag(source, REQUEST);
@@ -195,9 +213,14 @@ export async function respondDefense(live, { id, operation }, event, edits) {
     if (choice.retreat) usage.retreatFrom = source.id;
   }
   const latest = live();
-  const pending = latest && defenseView(latest);
+  const pending = latest && latest.combat.combatants.contents.includes(source) && defenseView(latest, null, source);
   if (!pending?.canReply || pending.id !== id) return false;
-  await latest.combatant.setFlag(MODULE_ID, REPLY, { id, choice: operation, result, ...usage });
+  // Retain independent replies when several Wait reactions interrupt the same turn.
+  const stamp = turnStamp(latest.combat, latest.combat.id);
+  const last = flag(latest.combatant, REPLY);
+  const answers = last?.stamp === stamp ? (last.answers ?? []).filter(item => item.source !== source.id) : [];
+  answers.push({ id, choice: operation, result, source: source.id });
+  await latest.combatant.setFlag(MODULE_ID, REPLY, { id, choice: operation, result, stamp, answers, ...usage });
   return flag(latest.combatant, REPLY)?.id === id;
 }
 
@@ -205,7 +228,9 @@ export function notifyDefense(doc, changes) {
   const combat = game.combats.active;
   const fields = changes.flags?.[MODULE_ID];
   if (!combat || combat.id !== doc.parent?.id || !fields) return;
-  const source = combat.combatant;
+  const source = fields[REQUEST]?.id ? doc : fields[REPLY]?.id
+    && combat.combatants.contents.find(item => flag(item, REQUEST)?.id === fields[REPLY].id);
+  if (!source) return;
   const request = flag(source, REQUEST);
   if (!current(combat, source, request) || source.hidden || source.token?.hidden || !source.token?.object?.visible) return;
   const target = combat.combatants.contents.find(item => item.id === request.targetId);

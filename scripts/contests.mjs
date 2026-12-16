@@ -1,3 +1,4 @@
+import { branch } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { GRAPPLE_ACTIONS, isGrappling } from "./grappling.mjs";
 import { getFeintSkills } from "./gurps.mjs";
@@ -9,6 +10,37 @@ const actions = [...GRAPPLE_ACTIONS, { id: "feint", label: "Feint" }];
 const flag = "contest";
 const responseKey = source => `reply_${source.id}`;
 const read = source => source.getFlag?.(MODULE_ID, flag);
+const FEINT = "feintAdjustment";
+const adjustment = source => source.getFlag?.(MODULE_ID, FEINT);
+
+function withinWindow(combat, source, data) {
+  if (!combat.active || !combat.started || !data || data.branch !== branch(combat)) return false;
+  const index = combat.turns.indexOf(source);
+  return index >= 0 && combat.round >= data.round && (combat.round < data.until
+    || (combat.round === data.until && combat.turn <= index));
+}
+
+export function pendingFeint(model) {
+  const { combat, combatant } = model;
+  const saved = adjustment(combatant);
+  if (!saved?.id || saved.spent || !Number.isSafeInteger(saved.amount) || saved.amount < 1
+    || !withinWindow(combat, combatant, saved)) return null;
+  const target = combat.combatants.contents.find(doc => doc.id === saved.targetId);
+  const other = opponent(model, target);
+  if (!other || other.id !== saved.tokenId) return null;
+  const contest = read(combatant);
+  if (contest?.id === saved.id && contest.revision !== saved.revision) return null;
+  return { ...saved, name: other.name };
+}
+
+export async function spendFeint(model, saved) {
+  const current = adjustment(model.combatant);
+  if (!saved?.id || current?.id !== saved.id || current.revision !== saved.revision || current.spent) return false;
+  await model.combatant.setFlag(MODULE_ID, FEINT, { ...current, spent: true });
+  const result = adjustment(model.combatant);
+  return result?.id === saved.id && result.spent === true;
+}
+
 const validScore = score => Number.isSafeInteger(score) && score >= 3;
 
 export function contestMode(draft) {
@@ -101,11 +133,16 @@ export function contestRows(model, sources = model.combat.combatants.contents) {
     const verdict = { first: `${a} wins`, second: `${b} wins`, tie: "Tie", repeat: "Another attempt needed",
       pending: `Waiting for ${b}` }[result];
     const applied = combatant.getFlag?.(MODULE_ID, `applied_${source.id}`) === request.id;
+    const feint = action.id === "feint" && result === "first";
+    const confirmed = feint && adjustment(source)?.id === request.id;
+    const canConfirmFeint = feint && !incoming && !confirmed && withinWindow(combat, source, request)
+      && !pendingFeint(model);
     const effect = !applied && result === "first" ? holdResult(model, other, incoming, request) : {};
     rows.push({ ...row, other, a, b, first, second, verdict, override, label: action.label, mode: mode.label,
       result, series: request.series || request.id,
-      followUp: result === "first" && action.id === "feint"
-        ? "Confirm any defense penalty with the GM. GCO does not apply it to the follow-up roll."
+      canConfirmFeint, revision: request.revision, until: request.until,
+      followUp: feint && !confirmed
+        ? "Agree on the defense penalty with the GM. Apply it manually unless confirmed here."
         : result === "first" && ["throw", "takedown"].includes(action.id)
           ? "Resolve the outcome at the table. GCO leaves posture and holds unchanged." : "",
       canReply: incoming && result === "pending", repeat: !incoming && result === "repeat",
@@ -131,7 +168,10 @@ export async function startContest(plan, livePlan) {
   const live = livePlan();
   if (!live || !check(plan.score, total) || Object.keys(plan).some(key => live.plan?.[key] !== plan[key])) return false;
   const id = foundry.utils.randomID();
+  const { combat, draft } = live.model;
+  const round = combat.round;
   return save(live.model.combatant, flag, { id, series: id, targetId: plan.targetId,
+    round, branch: branch(combat), until: round + Number(draft.maneuver === "feint"), revision: id,
     mode: plan.mode, action: plan.action, score: plan.score, total, ruling: "", holdRevision: plan.holdRevision, ruleset: plan.ruleset });
 }
 
@@ -146,8 +186,17 @@ export async function contestAction(liveModel, { id, operation, revision }, scor
     return !read(source);
   }
   if (row.unavailable) return false;
+  if (operation === "feint") {
+    if (!row.canConfirmFeint || row.revision !== revision || !Number.isSafeInteger(score) || score <= 0) return false;
+    const { round, until, branch } = read(source);
+    return save(source, FEINT, { id, revision, round, until, branch, targetId: target.id, tokenId: row.other.id,
+      amount: score, spent: false });
+  }
   if (row.gm && ["first", "second", "tie", "reset"].includes(operation)) {
-    return save(source, flag, { ...read(source), ruling: operation === "reset" ? "" : operation });
+    const saved = adjustment(source);
+    if (saved?.id === id && !saved.spent && !await spendFeint({ combatant: source }, saved)) return false;
+    if (read(source)?.id !== id) return false;
+    return save(source, flag, { ...read(source), revision: foundry.utils.randomID(), ruling: operation === "reset" ? "" : operation });
   }
   if (["apply", "points"].includes(operation) && row.hold && row.hold.revision === revision) {
     let effect = row.effect, points;

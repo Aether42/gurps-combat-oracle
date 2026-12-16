@@ -3,7 +3,7 @@ import test from "node:test";
 import { dashboardAction, dashboardData, installDashboard } from "../scripts/dashboard.mjs";
 import { shareTimer, sharedTimers } from "../scripts/spellcasting.mjs";
 
-import { defenseView, respondDefense, sendDefense } from "../scripts/active-defense.mjs";
+import { defenseView, defenseViews, respondDefense, sendDefense } from "../scripts/active-defense.mjs";
 import { reserve, stampTurn } from "../scripts/turn-sync.mjs";
 import { currentWait } from "../scripts/wait.mjs";
 
@@ -274,4 +274,29 @@ test("dashboard reads recorded holds without scanning every pair and refreshes b
   assert.ok(next[1].alerts.includes("Contest response"));
   assert.ok(!next[2].details.some(row => row.label === "Held by"));
   assert.ok(!next[3].details.some(row => row.label === "Holding"));
+});
+
+test("overlapping Wait and normal requests keep both replies and route GM rulings to the right source", async () => {
+  const combat = roster();
+  globalThis.GURPS = {};
+  const [normal, target, waiter] = combat.turns;
+  const targets = combat.turns.map(doc => ({ token: doc.token.object, id: doc.token.object.id, name: doc.name }));
+  const model = doc => ({ combat, combatant: doc, token: doc.token.object, targets });
+  await waiter.setFlag("", "waitReaction", { id: "wait", state: "done", targetId: target.token.object.id, round: 2 });
+  const waitId = await sendDefense({ ...model(waiter), target: targets[1], draft: { requestDefense: true } },
+    target.id, {}, false, "wait");
+  assert.ok(waitId);
+  const rows = () => defenseViews(model(target));
+  assert.equal(rows().filter(row => row.canReply).length, 2);
+  const alerts = dashboardData(combat, true).rows[1].alerts;
+  assert.ok(alerts.includes("Defend against Eleni"));
+  assert.ok(alerts.includes("Defend against City Guard"));
+  for (const id of [waitId, "def"]) {
+    assert.equal(await respondDefense(() => model(target), { id, operation: "none" }), true);
+  }
+  assert.equal(rows().filter(row => row.result === "hit").length, 2);
+  assert.equal(await respondDefense(() => model(target), { id: waitId, operation: "none" }), false);
+  assert.ok(await dashboardAction(combat, command(combat, waiter, "Defended"), true));
+  assert.equal(rows().find(row => row.id === waitId).result, "defended");
+  assert.equal(normal.getFlag("", "defenseRequest").ruling, undefined);
 });

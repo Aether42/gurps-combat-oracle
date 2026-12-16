@@ -2529,7 +2529,7 @@ function browserSession(t, world) {
   const tab = new Map();
   const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true,
-    value: { getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value) } });
+    value: { getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value), removeItem: key => tab.delete(key) } });
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
     else delete globalThis.sessionStorage;
@@ -2794,4 +2794,259 @@ test("a queued contest outcome changes the end-turn review even within the same 
   const after = await review();
   assert.match(after.pending.find(row => row.section === "queue").detail, /Guard wins/);
   assert.notEqual(before.signature, after.signature);
+});
+
+async function sharedWait() {
+  const w = await setupWait();
+  w.edit("", "wait.requestDefense", true);
+  w.guard.actor.system.currentdodge = 10;
+  GURPS.parselink = label => ({ action: { type: label === "Dodge" ? "attribute" : "damage", costs: "*Costs 1 FP" } });
+  GURPS.performAction = data => {
+    w.rolls.push(data);
+    if (data.type === "attack") {
+      if (w.cancel) return false;
+      GURPS.lastTargetedRolls = { hero: { fromUser: game.user.id, thing: "Broadsword", ...w.outcome } };
+      return !w.miss;
+    }
+    return true;
+  };
+  await w.start();
+  await w.moved();
+  assert.equal((await w.view()).shared, true);
+  w.answer = (operation, id) => w.action("defend", { dataset: { operation, id } });
+  return w;
+}
+
+test("Wait links an off-turn public hit to defense and one damage roll without taking initiative", async () => {
+  const w = await sharedWait();
+  const row = await w.view();
+  await w.react("execute", row);
+  await w.react("execute", row);
+  assert.equal(w.pc.flags.waitReaction.state, "done");
+  const request = (await w.context()).defenseRequest;
+  assert.equal(request.reaction, true);
+  assert.ok(!(await w.context()).damageReview);
+  await w.select(true);
+  assert.equal((await w.context()).defenseRequest.canReply, true);
+  await w.answer("none", request.id);
+  await w.select(false);
+  const view = await w.context();
+  assert.equal(view.canResolveDamage, true);
+  assert.ok(view.damageReview.shared);
+  const resolve = () => w.action("resolveDamage", { dataset: { id: view.damageReview.id, operation: "roll" } });
+  await resolve();
+  await resolve();
+  assert.deepEqual(w.rolls.map(action => action.type), ["attack", "damage"]);
+  assert.equal(w.rolls[1].costs, undefined);
+  assert.equal(w.combat.combatant, w.foe);
+  assert.equal(w.combat.turn, 1);
+  assert.ok(!(await w.context()).damageReview);
+});
+
+test("Wait keeps cancellations retryable, suppresses private outcomes and expires on initiative change", async () => {
+  const w = await sharedWait();
+  w.cancel = true;
+  await w.react("execute");
+  assert.equal((await w.view()).state, "ready");
+  w.cancel = false;
+  w.outcome = { isBlind: true };
+  await w.react("execute");
+  assert.equal(w.pc.flags.defenseRequest, undefined);
+  assert.equal(w.pc.flags.waitReaction.state, "done");
+  const x = await sharedWait();
+  await x.react("execute");
+  const { id } = (await x.context()).defenseRequest;
+  await x.select(true);
+  x.combat.turn = 0;
+  x.combat.round++;
+  x.combat.combatant = x.pc;
+  await x.answer("none", id);
+  assert.equal(x.foe.flags.defenseReply, undefined);
+  assert.equal((await x.context()).defenseRequest, null);
+});
+
+async function feintSequence() {
+  const w = await setupParticipants();
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, aoa_feint: {} }) };
+  w.guard.actor.system.currentdodge = 10;
+  w.chooseManeuver("aoa_feint");
+  w.edit("", "feintSkill", "skills.a");
+  w.edit("", "contestMode", "quick");
+  w.edit("", "requestDefense", true);
+  const q = queueControls(w);
+  q.change("feint");
+  q.change("add");
+  await q.confirm();
+  await q.run("request", 0);
+  const { id } = await w.select(true);
+  await w.contest("reply", id, "10");
+  const won = await w.select(false);
+  assert.equal(won.canConfirmFeint, true);
+  const apply = () => w.contest("feint", id, "3", won.revision);
+  await apply();
+  const context = () => w.planner._prepareContext();
+  assert.equal((await context()).feintAdjustment.amount, 3);
+  w.sent = [];
+  GURPS.performAction = data => {
+    w.sent.push(data);
+    if (data.type === "attack") {
+      if (w.cancel) return false;
+      GURPS.lastTargetedRolls = { hero: { fromUser: game.user.id, thing: "Broadsword" } };
+      return !w.miss;
+    }
+    return true;
+  };
+  return Object.assign(w, { q, context, apply, id });
+}
+
+test("confirmed Feint survives cancellation and modifies only the matching shared defense once", async () => {
+  const w = await feintSequence();
+  w.cancel = true;
+  await w.q.run("resume", 0);
+  assert.equal((await w.context()).feintAdjustment.amount, 3);
+  w.cancel = false;
+  await w.q.run("resume", 1);
+  assert.equal((await w.context()).feintAdjustment, null);
+  await w.apply();
+  assert.equal((await w.context()).feintAdjustment, null);
+  await w.select(true);
+  const row = (await w.context()).defenseRequest;
+  assert.equal(row.feint, 3);
+  const dodge = row.choices.find(choice => choice.id === "dodge");
+  // The fixture also has a separate −1 adjustment from the original attack.
+  assert.equal(dodge.effective, 6);
+  assert.match(dodge.breakdown, /Feint -3/);
+  await w.action("defend", { dataset: { id: row.id, operation: "dodge" } });
+  assert.equal(w.sent.at(-1).mod, "-4");
+  await w.select(false);
+  await w.q.run("resume", 1);
+  assert.equal((await w.q.queue()).done, 2);
+});
+
+test("Feint expires, is spent on a miss and is canceled by a changed ruling", async () => {
+  const a = await feintSequence();
+  a.combat.round++;
+  assert.equal((await a.context()).feintAdjustment, null);
+  const b = await feintSequence();
+  b.miss = true;
+  await b.q.run("resume", 0);
+  assert.equal((await b.context()).feintAdjustment, null);
+  assert.equal(b.pc.flags.defenseRequest, undefined);
+  const c = await feintSequence();
+  game.user.isGM = true;
+  await c.contest("tie", c.id);
+  assert.equal((await c.context()).feintAdjustment, null);
+});
+
+test("a shared Wait can be defended and a critical hit survives a same-tab refresh only until damage is skipped", async t => {
+  const w = await sharedWait();
+  await w.react("execute");
+  await w.select(true);
+  await w.answer("dodge", (await w.context()).defenseRequest.id);
+  await w.select(false);
+  assert.equal((await w.context()).defenseRequest.result, "defended");
+  assert.ok(!(await w.context()).damageReview);
+  const x = await sharedWait();
+  const reload = browserSession(t, x);
+  x.outcome = { isCritSuccess: true };
+  await x.react("execute");
+  const restored = await reload();
+  assert.equal(restored.initial.defenseRequest.critical, true);
+  const hit = restored.initial.damageReview;
+  assert.ok(hit.reaction);
+  await restored.action("resolveDamage", { dataset: { operation: "skip", id: hit.id } });
+  assert.ok(!(await reload()).initial.damageReview);
+  assert.equal(x.rolls.length, 1);
+});
+
+test("standalone Feint survives closing, stays bound to the opponent and can be cleared", async () => {
+  const w = await setupContest("quick", "feint");
+  await w.contest();
+  const { id } = await w.select(true);
+  await w.contest("reply", id, "10");
+  const { revision } = await w.select(false);
+  await w.contest("feint", id, "2", revision);
+  await w.contest("close", id);
+  const view = () => w.planner._prepareContext();
+  w.combat.round++;
+  assert.equal((await view()).feintAdjustment.until, 2);
+  const other = { ...w.guard, id: "other", name: "Other", document: { ...w.guard.document } };
+  other.document.object = other;
+  canvas.tokens.placeables.push(other);
+  const doc = { id: "third", token: other.document };
+  w.combat.combatants.contents.push(doc);
+  w.combat.turns.push(doc);
+  w.chooseManeuver("attack");
+  w.edit("", "grapplingEnabled", false);
+  w.edit("", "requestDefense", true);
+  w.action("target", { dataset: { id: other.id } });
+  GURPS.performAction = () => {
+    GURPS.lastTargetedRolls = { hero: { fromUser: game.user.id, thing: "Broadsword" } };
+    return true;
+  };
+  await queueControls(w).confirm();
+  assert.equal(w.pc.flags.defenseRequest.targetId, doc.id);
+  assert.equal(w.pc.flags.defenseRequest.feint, 0);
+  assert.equal((await view()).feintAdjustment.amount, 2);
+  await w.contest("clearFeint", id, "", revision);
+  assert.equal((await view()).feintAdjustment, null);
+});
+
+test("a linked Wait deducts once across a private attempt, public roll, GM correction and damage retry", async () => {
+  const w = await setupWait();
+  const { actor } = w.token;
+  const entry = { name: "Test", level: 15, range: "100", damage: "1d" };
+  actor.system.ranged = { b: entry };
+  const stack = { name: "Test stack", count: 4, uuid: "test" };
+  actor.system.equipment = { carried: { a: stack } };
+  const writes = [];
+  actor.updateEqtCount = async (_, count) => { writes.push(count); stack.count = count; };
+  GURPS.findAttack = () => entry;
+  GURPS.rangeObject = { ranges: [{ max: 100, penalty: 0 }] };
+  GURPS.parselink = () => ({ action: { type: "damage" } });
+  const get = game.settings.get;
+  game.settings.get = (scope, key) => key === "resourceMode" ? "auto" : get(scope, key);
+  w.edit("", "attack", "ranged.b");
+  w.edit("", "ammoLink", JSON.stringify(["system.equipment.carried.a", "test", "Test stack"]));
+  w.edit("", "wait.attackId", "ranged.b");
+  w.edit("", "wait.requestDefense", true);
+  let damage = 0;
+  GURPS.performAction = data => {
+    if (data.type === "damage") return ++damage === 2;
+    GURPS.lastTargetedRolls = { hero: { fromUser: game.user.id, thing: "Test" } };
+    return true;
+  };
+  await w.start();
+  await w.moved();
+  const dataset = { ...await w.view(), turn: (await w.context()).turn, operation: "execute" };
+  await w.planner.constructor.DEFAULT_OPTIONS.actions.waitAction.call(w.planner, { ctrlKey: true }, { dataset });
+  assert.equal((await w.view()).state, "ready");
+  assert.deepEqual(writes, []);
+  await w.react("execute");
+  assert.deepEqual(writes, [3]);
+  const { id } = (await w.context()).defenseRequest;
+  game.user.isGM = true;
+  const rule = operation => w.action("defend", { dataset: { id, operation } });
+  await rule("defended");
+  assert.ok(!(await w.context()).damageReview);
+  await rule("hit");
+  const hit = (await w.context()).damageReview;
+  const resolve = () => w.action("resolveDamage", { dataset: { operation: "roll", id: hit.id } });
+  await resolve();
+  assert.ok((await w.context()).damageReview);
+  await resolve();
+  assert.ok(!(await w.context()).damageReview);
+  assert.deepEqual(writes, [3]);
+});
+
+test("an existing native Feint modifier is counted once when the defense request also carries it", async () => {
+  const w = await feintSequence();
+  await w.q.run("resume", 0);
+  GURPS.ModifierBucket = { modifierStack: { modifierList: [{ desc: "Feint", modint: -3 }] } };
+  await w.select(true);
+  const row = (await w.context()).defenseRequest;
+  const dodge = row.choices.find(item => item.id === "dodge");
+  assert.equal(dodge.effective, 6);
+  assert.equal(dodge.modifier, -1);
+  assert.match(dodge.breakdown, /native Feint/);
 });

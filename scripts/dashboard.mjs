@@ -66,7 +66,7 @@ function rowFor(combat, doc, targets, advanced, localTimers, index) {
       detail("Wait", [wait.status, wait.triggerLabel, wait.targetName, wait.note].filter(Boolean).join(" · "), controls);
     }
     // Only the source needs to build the request. The defender's alert is added below.
-    const defense = active && defenseView(model);
+    const defense = defenseView(model, null, doc);
     if (defense) {
       if (defense.pending) defenderId = defense.targetId;
       if (defense.pending || defense.unavailable) alerts.push(defense.unavailable ? "Defense unavailable" : "Awaiting defense");
@@ -155,8 +155,7 @@ export function dashboardData(combat, advanced, attention, localTimers) {
   const index = relationships(order, targets, advanced);
   const rows = order.map(doc => rowFor(combat, doc, targets, advanced, localTimers, index).row);
   const source = combat.combatant;
-  const defense = source && rows.find(row => row.id === source.id);
-  if (defense?.defenderId) {
+  for (const defense of rows) if (defense.defenderId) {
     rows.find(row => row.id === defense.defenderId)?.alerts.push(`Defend against ${defense.name}`);
   }
   const pending = rows.filter(row => row.alerts.length);

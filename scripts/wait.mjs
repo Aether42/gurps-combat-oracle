@@ -19,13 +19,13 @@ export function waitMode() {
 export function waitInputs(value) {
   return { trigger: Object.hasOwn(TRIGGERS, value?.trigger) ? value.trigger : "manual",
     response: Object.hasOwn(RESPONSES, value?.response) ? value.response : "table",
-    note: str(value?.note).trim().slice(0, 160), attackId: str(value?.attackId),
+    requestDefense: value?.requestDefense === true, note: str(value?.note).trim().slice(0, 160), attackId: str(value?.attackId),
     location: str(value?.location) || "Torso", modifier: Number.isSafeInteger(value?.modifier) ? value.modifier : 0 };
 }
 
 export function savedReaction(value) {
   if (!str(value?.id)) return null;
-  return { id: value.id, attackId: str(value.attackId), label: str(value.label), location: str(value.location),
+  return { id: value.id, requestDefense: value.requestDefense === true, attackId: str(value.attackId), label: str(value.label), location: str(value.location),
     modifier: Number.isSafeInteger(value.modifier) ? value.modifier : 0, ammo: str(value.ammo) };
 }
 
@@ -55,7 +55,7 @@ export function reactionModel(model, row) {
   return { ...model, target: model.targets.find(item => item.id === row.targetId),
     draft: { ...model.draft, maneuver: "attack", targetId: row.targetId, attackId: saved.attackId,
       locationId: saved.location, attackChoices: readAttackChoices({ situational: saved.modifier }),
-      requestDefense: false, queuedAmmo: saved.ammo, grapplingEnabled: false, route: null, queue: [] } };
+      requestDefense: saved.requestDefense, queuedAmmo: saved.ammo, grapplingEnabled: false, route: null, queue: [] } };
 }
 
 export function waitControls(model) {

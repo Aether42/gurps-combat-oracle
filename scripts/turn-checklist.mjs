@@ -43,7 +43,9 @@ export function turnChecklist(model, facts, handled = new Set()) {
   const recovery = injury?.check === "recovery" || injury?.clearStun;
   if (injury && !recovery) add("injury", injury.title, injury.hint, [injury.id, injury.hp, injury.more], Boolean(injury.hit || injury.check));
   if (progress.pending) add("concentration", "Roll Will−3", "Concentration interrupted", facts.concentrationId);
-  if (defenseRequest?.pending) add("defense", defenseRequest.status, defenseRequest.name, defenseRequest.id);
+  for (const row of facts.defenses ?? [defenseRequest]) {
+    if (row?.pending) add("defense", row.status, row.name, row.id);
+  }
   for (const row of contests) {
     if (row.result === "pending" || row.repeat) add("contests", row.label, row.verdict, row.id);
   }

@@ -8,12 +8,12 @@ import { installDashboard } from "./dashboard.mjs";
 import { WAIT_MODES, TRIGGERS, RESPONSES, waitInputs, waitMode, currentWait, armWait, reactionModel,
   waitControls, transition, detectWait, notifyWait } from "./wait.mjs";
 import { RESOURCE_MODES, ammoFor, expenditure, inventory, resourceKey, settle, totals, undoExpenditure } from "./resources.mjs";
-import { defenseResult, defenseTarget, defenseView, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
+import { defenseResult, defenseTarget, defenseView, defenseViews, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
 import { attackModifiers, attackHandoff, circumstances, performAttack } from "./attack-modifiers.mjs";
 import { preparation, updatePreparation } from "./preparation.mjs";
 import { GRAPPLING_CHOICES, grapplePlan, isGrappling, readGrappling } from "./grappling.mjs";
 import { changeHold, grappleState } from "./grapple-state.mjs";
-import { MODES, contestMode, contestRows, requestPlan, startContest, contestAction, notifyContest } from "./contests.mjs";
+import { MODES, contestMode, contestRows, requestPlan, startContest, contestAction, notifyContest, pendingFeint, spendFeint } from "./contests.mjs";
 import { CONDITIONS, contestResult, newRun, plannedSteps, queueModel, readQueue, skipReason, stepInputs } from "./action-queue.mjs";
 import { ATTACK_OPTIONS, CONCENTRATE, RAPID_MASTERY, attackOptionEffects, attackOptionEnabled, attackOptionsReason, attackRollPreview,
   getAttacks, getFeintSkills, getHitLocations, getManeuvers, getMoveAllowance, getPostures, getSpells, isAttackManeuver, maneuverLabel, number,
@@ -111,11 +111,12 @@ function waitPlan(model) {
   const locations = getHitLocations(target?.token.actor);
   const isAttack = input.response === "attack";
   const reason = !target && (isAttack || input.trigger !== "manual") ? "Select a visible target for this Wait."
+    : isAttack && input.requestDefense && !defenseTarget(model) ? "Choose a visible combatant for shared defense."
     : isAttack && !attack ? "Select the prepared attack."
     : isAttack && !locations.some(item => item.id === input.location) ? "Select a valid hit location." : "";
   const menu = (source, selected) => choices(Object.entries(source).map(([id, label]) => ({ id, label })), selected);
   const description = [TRIGGERS[input.trigger], target?.name, input.note, RESPONSES[input.response],
-    isAttack && attack?.label, isAttack && input.location, isAttack && input.modifier && `modifier ${input.modifier}`].filter(Boolean).join(" · ");
+    isAttack && attack?.label, isAttack && input.location, isAttack && input.requestDefense && "Shared defense and damage review", isAttack && input.modifier && `modifier ${input.modifier}`].filter(Boolean).join(" · ");
   return { input, attack, reason, description, isAttack, mode: WAIT_MODES[waitMode()],
     triggers: menu(TRIGGERS, input.trigger), responses: menu(RESPONSES, input.response),
     attacks: choices(attacks, attack?.id), locations: choices(locations, input.location) };
@@ -664,11 +665,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       { includeSelf: pickSpellTarget, list: this.#pickerKey === pickerKey, targetId });
     const target = targets.find(candidate => candidate.id === targetId);
     const model = { combat, combatant, token, key, draft, turn, grid, units, factor, targets, target, pickerKey, pickSpellTarget };
-    if (this.#onTurn(model) && this.#loaded.get(key) !== turn) {
+    if (combat.started && this.#loaded.get(key) !== turn) {
       this.#loaded.set(key, turn);
-      const saved = recover(model);
+      const saved = recover(model, !this.#onTurn(model));
       if (saved) {
-        this.#applied.set(key, saved.applied);
+        if (this.#onTurn(model)) this.#applied.set(key, saved.applied);
         if (saved.run) this.#runs.set(key, saved.run);
         if (saved.hit) this.#hits.set(key, saved.hit);
         if (saved.movement) this.#movement.set(key, saved.movement);
@@ -872,15 +873,20 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const attackEntries = getAttacks(token.actor);
     const attack = grapple ? null : draftAttack(model, attackEntries);
     const actions = grapple ? [{ id: "roll", label: grapple.label }] : maneuverActions(draft.maneuver);
+    const defenses = defenseViews(model, this.#defenseEdits);
+    for (const [id, entry] of this.#defenseEdits) {
+      if (entry.key === key && !defenses.some(row => row.id === id)) this.#defenseEdits.delete(id);
+    }
+    const defenseRequest = defenses.find(row => !row.incoming) ?? defenses.find(row => row.pending) ?? defenses[0] ?? null;
     const outstanding = confirmed ? actions.filter(item => ["roll", "feint"].includes(item.id) && !applied.rolled.has(item.id)) : [];
     return {
       confirmed, outstanding, grapple, run: confirmed && run?.turn === turn ? run : null,
-      damage: confirmed && applied?.guided && this.#damageReview(model),
+      damage: ((confirmed && applied?.guided) || this.#hits.get(key)?.reaction) && this.#damageReview(model),
       moved: this.#movement.get(key)?.turn === turn, prep: bowPlan(model, attack),
       rolled: confirmed && applied.rolled.has("roll"), spells, spell, attackEntries, attack,
       casting: spell && castingPlan(model, spell, confirmed),
       ongoing: activeSpells(model), holds: grappleState(model, game.user.isGM),
-      contests: contestRows(model), defenseRequest: defenseView(model, this.#defenseEdits.get(key)),
+      contests: contestRows(model), defenses, defenseRequest,
       progress: maneuverProgress(combat, token, token.actor.system.conditions?.maneuver),
       concentrationId: pendingConcentration(combat, token)?.id,
       injury: injuryView(model, this.#advanced), effects: this.#onTurn(model) ? effectRows(token.actor, combat) : []
@@ -967,6 +973,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         waiting.reason = this.#reactionReason(model, live);
         if (live) {
           const saved = draft.armedWait;
+          waiting.shared = saved.requestDefense;
           waiting.details = [saved.label, saved.location, saved.modifier && `modifier ${saved.modifier}`].filter(Boolean).join(" · ");
           if (!waiting.reason) waiting.skill = this.#weaponCheck(live, false, live.target.distance).roll.skill;
         }
@@ -980,7 +987,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const queue = queueView(model, run, contests, effects, selected.queued);
     const guided = confirmed ? this.#applied.get(key)?.guided : game.settings.get(MODULE_ID, "guidedDamage") === true;
     const review = facts.damage;
-    const damageReview = review && { id: review.hit.id, label: review.hit.step.label,
+    const damageReview = review && { reaction: review.hit.reaction, defense: review.hit.defense, id: review.hit.id, label: review.hit.step.label,
       location: review.hit.step.locationId, target: review.live.target?.name ?? "Unavailable",
       formula: review.hit.formula, bonus: review.hit.bonus > 0 ? `+${review.hit.bonus}` : review.hit.bonus,
       half: review.hit.half, manual: review.hit.manual, reason: review.reason, shared: Boolean(review.hit.defense),
@@ -1044,7 +1051,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const unavailable = action.formula && !permitted
         ? this.#busy || (game.paused && !game.user.isGM ? "Resume the game to defend." : "Activate the matching defense maneuver.")
         : block;
-      return { ...action, visible: !(guided && action.id === "damage") && !(action.formula && defenseRequest?.canReply)
+      return { ...action, visible: !(guided && action.id === "damage") && !(action.formula && facts.defenses.some(row => row.canReply))
         && (confirmed || liveDefenses.some(entry => entry.id === action.id)),
         dataAction: ["roll", "damage", "grappleRoll"].includes(action.id) ? action.id : "maneuverAction",
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
@@ -1158,7 +1165,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (this.#ruleTopic === display.id) rules = { label: display.label, query: query.names[0], references: matches[index] };
     });
     const ready = combatant.hasPlayerOwner && isReady(combatant);
-    const phase = turnPhase({ paused: game.paused, started: combat.started, onTurn, confirmed,
+    const phase = damageReview?.reaction && !game.paused ? { tone: "active", label: "Wait · Review damage" }
+      : turnPhase({ paused: game.paused, started: combat.started, onTurn, confirmed,
       maneuver: selected.label, ready, finished: this.#finishedTurn.get(key) === turn });
     const preview = confirmed ? actual : selected;
     const details = attackPlan && attackDetails(attack, location, preview.roll, effects, attackChoices);
@@ -1254,7 +1262,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (defenseRequest?.pending && !defenseRequest.incoming && !this.#busy) {
       executionHint = "Waiting for defense. Ending the turn expires this request.";
     }
-    if (damageReview) executionHint = block || damageReview.reason || (damageReview.shared ? "Apply injury in the Game Aid." : "Resolve defense at the table before rolling damage.");
+    if (damageReview) {
+      const blocked = damageReview.reaction ? game.paused && "Resume the game to resolve damage." : block;
+      executionHint = blocked || damageReview.reason || (damageReview.shared
+        ? "Apply injury in the Game Aid." : "Resolve defense at the table before rolling damage.");
+    }
     if (!executionHint && !this.#busy && ongoing.some(item => item.dueNow)) executionHint = "Spell maintenance due. Review Active spells before ending your turn.";
     const blockers = confirmed && !queue.pending && !damageReview ? [
       { label: "Play move", reason: showMove && (this.#advanced || draft.route) && moveHint },
@@ -1297,7 +1309,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       checklist, holds: facts.holds,
-      contests, contestEditing: this.#canRollDefense(model), request,
+      feintAdjustment: pendingFeint(model), contests, contestEditing: this.#canRollDefense(model), request,
+      defenses: facts.defenses, canResolveDamage: damageReview?.reaction ? !game.paused && this.#canRollDefense(model) : canExecute,
       defenseRequest, requestDefense: draft.requestDefense, defenseHint: attackPlan && requestReason(model),
       queue: showQueue && queue, canExecute,
       contestModes: choices(MODES, contestMode(draft)),
@@ -1385,7 +1398,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (model.draft?.maneuver !== "wait" || this.#confirmedManeuver(model)) return;
         const field = name.slice(5);
         if (!Object.hasOwn(model.draft.wait, field)) return;
-        return this.#update({ wait: waitInputs({ ...model.draft.wait, [field]: field === "modifier" ? number(value) : value }) });
+        const change = field === "modifier" ? number(value) : field === "requestDefense" ? event.target.checked : value;
+        return this.#update({ wait: waitInputs({ ...model.draft.wait, [field]: change }) });
       }
       if (name === "casting") {
         const model = this.#selection();
@@ -1401,12 +1415,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (name?.startsWith("defense.")) {
         const model = this.#selection();
         if (!model.key || model.key !== this.#renderedKey || !this.#canRollDefense(model)) return;
-        const row = defenseView(model, this.#defenseEdits.get(model.key));
+        const row = defenseViews(model, this.#defenseEdits).find(item => item.id === event.target.dataset.step);
         if (!row?.canReply || row.id !== event.target.dataset.step) return;
         const field = name.slice(8);
         if (!Object.hasOwn(row.edits, field)) return;
         const change = ["retreat", "fencing", "repeat"].includes(field) ? event.target.checked : number(value);
-        this.#defenseEdits.set(model.key, { id: row.id, ...row.edits, [field]: change });
+        this.#defenseEdits.set(row.id, { key: model.key, id: row.id, ...row.edits, [field]: change });
         return void this.render();
       }
       if (name === "circumstance") return this.#editAttackChoices(event.target);
@@ -1775,7 +1789,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     void this.render();
     try {
       viewEncounter(initial.combat);
-      if (!await respondDefense(live, button.dataset, event, this.#defenseEdits.get(initial.key))) {
+      if (!await respondDefense(live, button.dataset, event, this.#defenseEdits.get(button.dataset.id))) {
         ui.notifications.warn("Defense unchanged. Check the request and roll history before retrying.");
       }
     } catch (error) {
@@ -1797,9 +1811,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (rolling && privateRoll(event)) {
       return ui.notifications.warn("Contests require public rolls. Use a solo check for private rolls.");
     }
-    const score = ["reply", "points"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
+    const score = ["reply", "points", "feint"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
     if (operation === "points" && (!Number.isSafeInteger(score) || score < 1 || score > Number(button.dataset.limit))) {
       return ui.notifications.warn("Enter a positive whole CP change within the available points.");
+    }
+    if (operation === "feint" && (!Number.isSafeInteger(score) || score <= 0)) {
+      return ui.notifications.warn("Enter the agreed penalty as a positive whole number.");
     }
     if (operation === "reply" && (!Number.isSafeInteger(score) || score < 3)) {
       return ui.notifications.warn("Enter a whole effective score of at least 3.");
@@ -1821,8 +1838,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     this.#busy = "Updating contest…";
     try {
-      const saved = starting ? await startContest(plan()?.plan, plan)
-        : await contestAction(live, button.dataset, score);
+      const saved = operation === "clearFeint" ? await spendFeint(initial, button.dataset)
+        : starting ? await startContest(plan()?.plan, plan) : await contestAction(live, button.dataset, score);
       if (!saved) ui.notifications.warn("Contest changed or unavailable. Review the current participants and rolls.");
       else if (operation !== "close" && this.#selection().key === initial.key) this.#focusSection = "contests";
       if (saved && starting) {
@@ -2450,7 +2467,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (reason) return reason;
     if (!model.target) return "Choose a target to roll damage.";
     if (!model.resolvedStep && model.draft.requestDefense) {
-      const row = defenseView(model);
+      const row = defenseView(model, null, model.combatant);
       if (row && !row.incoming && row.targetId === defenseTarget(model)?.id) {
         if (row.pending) return "Wait for a defense response.";
         if (row.result === "defended") return "Attack defended. Review or close the request.";
@@ -2733,7 +2750,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #damageReview(model) {
     const hit = this.#hits.get(model.key);
     if (!hit || hit.turn !== model.turn || (hit.defense && defenseResult(model, hit.defense) !== "success")) return null;
-    const live = queueModel(model, hit.step);
+    const wait = hit.reaction && currentWait(model.combat, model.combatant);
+    if (hit.reaction && wait?.id !== hit.reaction) return null;
+    const base = wait ? reactionModel(model, wait) : model;
+    if (!base) return null;
+    const live = queueModel(base, hit.step);
     const attack = draftAttack(live);
     const reason = queueStepReason(live, hit.step)
       || (live.token.actor !== hit.source || live.target.token.actor !== hit.recipient || attack?.damage !== hit.formula
@@ -2744,8 +2765,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #resolveDamage(event, button) {
     const model = this.#selection();
     const { id, operation } = button.dataset;
-    if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+    if (!model.key || model.key !== this.#renderedKey) return;
     const review = this.#damageReview(model);
+    if (review?.hit.reaction ? game.paused || !this.#canRollDefense(model) : !this.#canExecute(model)) return;
     if (!review || review.hit.id !== id || !["roll", "skip", "defended"].includes(operation)) return;
     const { hit, live, attack, reason } = review;
     const run = hit.index == null ? null : this.#runs.get(model.key);
@@ -2825,19 +2847,24 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         return;
       }
       if (operation !== "execute" || !row.execute || row.response !== "attack") return;
+      if (model.draft.armedWait?.requestDefense && privateRoll(event)) {
+        ui.notifications.warn("Use a public roll for shared defense, or resolve the reaction at the table.");
+        return;
+      }
       const reason = this.#reactionReason(model, reactionModel(model, row));
       if (reason) return ui.notifications.warn(reason);
       const claim = await transition(combat, combatant, row, "claim");
       if (!claim) return;
       const latest = this.#selection();
       const live = latest.key === key && latest.turn === turn && reactionModel(latest, claim);
-      if (!live || game.paused || this.#reactionReason(latest, live)) {
+      if (!live || game.paused || (live.draft.requestDefense && privateRoll(event)) || this.#reactionReason(latest, live)) {
         await transition(combat, combatant, claim, "retry");
         return ui.notifications.warn("Wait changed. Review the reaction again.");
       }
       const result = await this.#openWeapon(event, false, live, claim);
       this.#busy = "Saving reaction…";
       await transition(combat, combatant, claim, result ? "finish" : "retry");
+      if (result?.defense && !this.#hits.has(key)) ui.notifications.info("Review the defense result and resolve damage in the Game Aid.");
       if (result === "success" && !privateRoll(event)) ui.notifications.info("Reaction succeeded. Resolve defense and damage at the table.");
     } catch (error) {
       console.error("GURPS Combat Oracle | Wait failed", error);
@@ -2879,12 +2906,16 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         isMelee: attack.kind === "melee", isRanged: attack.kind === "ranged", blindroll: rollIsBlind(event)
       };
       if (!damage) {
-        const guided = !claim && this.#applied.get(model.key)?.guided;
+        const guided = claim ? Boolean(defender) : this.#applied.get(model.key)?.guided;
         const hit = guided && captureDamage(model, attack, effects);
         const run = this.#runs.get(model.key);
-        if (hit && run?.running) hit.index = run.results.length;
+        if (hit && claim) hit.reaction = claim.id;
+        if (hit && !claim && run?.running) hit.index = run.results.length;
         action.itemPath = `@system.${attack.id}`;
         const mode = resourceMode();
+        const prepared = defender && !claim && pendingFeint(model);
+        const feint = prepared && prepared.targetId === defender.id ? prepared : null;
+        let penalty = 0;
         const previous = GURPS.lastTargetedRolls?.[token.id];
         const completion = { rolled: false };
         const success = await performAttack(GURPS, { ...action, ...handoff, [ROLL_CHECK]: completion }, token.actor, event);
@@ -2892,6 +2923,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
         if (success === true || rolled || completion.rolled) {
           if (!claim) this.#markRolled(model);
+          if (feint) {
+            try {
+              const latest = this.#selection();
+              const current = latest.turn === model.turn && pendingFeint(latest);
+              if (current?.id === feint.id && current.revision === feint.revision && await spendFeint(latest, feint)) {
+                penalty = feint.amount;
+              } else ui.notifications.warn("Feint changed. Check the defense modifier with the GM.");
+            } catch (error) {
+              console.warn("GCO could not record the Feint", error);
+              ui.notifications.warn("Attack rolled. Resolve the Feint manually and clear it before another roll.");
+            }
+          }
           this.#hits.delete(model.key);
           await this.#recordCosts(model, resources, mode);
           if (prep?.enabled) this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
@@ -2908,7 +2951,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
             const live = this.#selection();
             if (rolled && !result.isBlind && !privateRoll(event) && live.turn === model.turn && live.token === token) {
               const selected = live.targets.find(item => item.token === target.token);
-              const defense = await sendDefense({ ...live, target: selected, draft: model.draft }, defender.id, roll, result.isCritSuccess === true);
+              const defense = await sendDefense({ ...live, target: selected, draft: model.draft }, defender.id, roll, result.isCritSuccess === true, claim?.id, penalty);
               if (defense) {
                 if (hit) this.#hits.set(model.key, { ...hit, defense });
                 this.#focusSection = "defense";
