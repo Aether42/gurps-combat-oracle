@@ -1,3 +1,4 @@
+import { warn, notifyError, openFeedback } from "./feedback.mjs";
 import { checkpoint, claimPlan, newerProgress, online, planOwner, recover, reserve, stampTurn, turnStamp } from "./turn-sync.mjs";
 import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
@@ -247,7 +248,7 @@ async function whisperPlan(model) {
       ? game.users.filter(user => recipient && user.name.toLowerCase() === recipient)
       : ChatMessage.getWhisperRecipients("gm");
     if (!users.length) {
-      ui.notifications?.warn("Plan confirmed. No matching whisper recipients were found.");
+      warn("whisper", "Plan confirmed. No matching whisper recipients were found.");
       return;
     }
 
@@ -289,7 +290,7 @@ async function whisperPlan(model) {
     if (!message) throw new Error("The chat message was canceled.");
   } catch (error) {
     console.error("GURPS Combat Oracle | Plan whisper failed", error);
-    ui.notifications?.warn("Plan confirmed. Foundry could not send the plan whisper.");
+    warn("whisper", "Plan confirmed. Foundry could not send the plan whisper.");
   }
 }
 
@@ -440,6 +441,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     window: { title: "GURPS Combat Oracle", icon: PLANNER_ICON, resizable: true },
     position: { width: 448, height: "auto" },
     actions: {
+      feedback(_event, button) { openFeedback(button.ownerDocument, { advanced: this.#advanced, ...this.#feedbackContext }); },
       fold: TurnPlanner.#fold,
       toggleView: TurnPlanner.#toggleView,
       moreOptions: TurnPlanner.#moreOptions,
@@ -534,6 +536,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #focusRules = false;
   #pickerKey = null;
   #lastControlledId = null;
+  #feedbackContext;
   #renderedKey = null;
   #savingHold = false;
   #confirmation = null;
@@ -575,7 +578,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
             && live.target?.token === model.target?.token;
         }, async valid => {
           if (newerProgress(model, this.#applied.get(model.key))) {
-            ui.notifications.warn("Another tab updated this plan. Reload before continuing.");
+            warn("guard", "Another tab updated this plan. Reload before continuing.");
             return;
           }
           this.#operationCurrent = valid;
@@ -700,7 +703,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (saved.run) this.#runs.set(key, saved.run);
         if (saved.hit) this.#hits.set(key, saved.hit);
         if (saved.movement) this.#movement.set(key, saved.movement);
-        if (saved.interrupted) ui.notifications.warn("Action interrupted. Check chat and resources before retrying.");
+        if (saved.interrupted) warn("selection", "Action interrupted. Check chat and resources before retrying.");
       }
     }
     const owner = planOwner(combat, combatant);
@@ -843,11 +846,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (operation === "toggle") return show(panel?.open ? null : fresh());
     if (operation === "cancel") return show(fresh());
     if (operation === "load") {
-      if (!item) return ui.notifications.warn("This plan is no longer available.");
+      if (!item) return warn("savedPlan", "This plan is no longer available.");
       const targets = this.#presetTargets(model, item.plan.maneuver);
       const replacements = panel?.pending === id ? panel.replacements : {};
       const result = restorePlan({ ...model, targets }, item.plan, replacements);
-      if (result.error) return ui.notifications.warn(result.error);
+      if (result.error) return warn("savedPlan", result.error);
       if (result.missing) return show({ ...fresh(), missing: result.missing, replacements,
         pending: id, pendingName: item.name, maneuver: item.plan.maneuver });
       const { patch } = result;
@@ -857,7 +860,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           { allowance: draftMoveAllowance(live), factor: model.factor, countSpent: false, preview: true });
         if (route.reason) patch.route = null;
       }
-      if (item.plan.route && !patch.route) ui.notifications.warn("Saved path no longer fits. Plot a new path if needed.");
+      if (item.plan.route && !patch.route) warn("savedPlan", "Saved path no longer fits. Plot a new path if needed.");
       this.#savedPanel = null;
       this.#expandedPlan = null;
       this.#pickerKey = null;
@@ -879,7 +882,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       for (let n = 1; !copy || exists(copy); n++) copy = item.name.slice(0, 48) + (n === 1 ? " copy" : " copy " + n);
       data.items.push({ ...item, id: foundry.utils.randomID(), name: copy });
     } else if (["save", "rename", "replace"].includes(operation)) {
-      if (!name || exists(name, operation === "save" ? null : id)) return ui.notifications.warn("Choose a unique favorite name.");
+      if (!name || exists(name, operation === "save" ? null : id)) return warn("savedPlan", "Choose a unique favorite name.");
       if (operation === "rename") item.name = name;
       else {
         const plan = this.#snapshot(model, this.#advanced ? panel.options : presetDefaults);
@@ -963,6 +966,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   async _prepareContext() {
+    this.#feedbackContext = null;
     const model = this.#selection();
     if (!model.key) {
       this.#confirmation = null;
@@ -1335,6 +1339,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       || projected.length || resources.missing || maneuver.id === "ready");
     const custom = attackPlan && (attackChoices.options.length > 0 || attackChoices.situational
       || Object.keys(attackChoices.circumstances).length > 0);
+    this.#feedbackContext = {
+      maneuver: draft.maneuver,
+      step: damageReview ? "Damage review" : this.#confirmation === turn ? "Review plan"
+        : !confirmed ? "Draft" : queue.pending ? "Queue " + (queue.done + 1) + "/" + queue.rows.length
+          + (queue.waiting ? " (waiting)" : queue.paused ? " (paused)" : queue.running ? " (running)" : "")
+        : queue.active ? "Queue complete" : facts.rolled ? "After roll" : moved ? "After movement" : "Confirmed"
+    };
     const uiView = {
       moveShortcut: !advanced && confirmed && showMove && !draft.route && !moved && !damageReview && !queue.pending && selected.route && rollReason,
       queueBlocked: queue.waiting === "pending" || queue.waiting === "missing",
@@ -1592,7 +1603,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       await resolveInjury(model, operation, input?.value, event, nativeTokenActions, fresh, value);
     } catch (error) {
       console.warn("GURPS Combat Oracle | Injury review", error);
-      ui.notifications.warn("Check chat and current conditions before retrying injury review.");
+      warn("injury", "Check chat and current conditions before retrying injury review.");
     } finally {
       this.#busy = null;
       this.#focusSection = "injury";
@@ -1640,7 +1651,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       choices.options = checked ? [...choices.options, value] : choices.options.filter(id => id !== value);
       const reason = attackOptionsReason(draftAttack(model), model.draft.maneuver, choices);
       if (checked && reason) {
-        ui.notifications?.warn(reason);
+        warn("editAttackChoices", reason);
         void this.render();
         return;
       }
@@ -1661,7 +1672,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (queue.length && !plannedSteps(model.draft).length) return;
     if (["add", "feint", "fill", "replace"].includes(operation)) {
       const step = queueCandidate(model, operation === "feint" || (operation === "replace" && queue[i]?.kind === "feint"));
-      if (!step) return ui.notifications.warn("Choose a visible target and a valid check first.");
+      if (!step) return warn("queueEdit", "Choose a visible target and a valid check first.");
       if (operation === "replace") {
         if (!queue[i]) return;
         queue[i] = { ...step, condition: queue[i].condition };
@@ -1714,7 +1725,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (run.results[index] !== "success" || run.steps[index]?.kind !== "attack") return;
       const live = queueModel(model, run.steps[index]);
       const reason = queueStepReason(live, run.steps[index]);
-      if (reason) return ui.notifications.warn(reason);
+      if (reason) return warn("queueRun", reason);
       return this.#openWeapon(event, true, { ...live, resolvedStep: true });
     }
     if (Number(index) !== run.results.length || run.results.length >= run.steps.length) return;
@@ -1852,18 +1863,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     if (["dodge", "parry", "block"].includes(button.dataset.operation)) {
       const reason = this.#rollWorkflowReason(initial);
-      if (reason || privateRoll(event)) return ui.notifications.warn(reason || "Use public rolls for shared defenses.");
+      if (reason || privateRoll(event)) return warn("defend", reason || "Use public rolls for shared defenses.");
     }
     this.#busy = "Resolving defense…";
     void this.render();
     try {
       viewEncounter(initial.combat);
       if (!await respondDefense(live, button.dataset, event, this.#defenseEdits.get(button.dataset.id))) {
-        ui.notifications.warn("Defense unchanged. Check the request and roll history before retrying.");
+        warn("defend", "Defense unchanged. Check the request and roll history before retrying.");
       }
     } catch (error) {
       console.error("GURPS Combat Oracle | Defense failed", error);
-      ui.notifications.warn("Defense could not be saved. Check the roll history and ask the GM to resolve it.");
+      warn("defend", "Defense could not be saved. Check the roll history and ask the GM to resolve it.");
     } finally {
       this.#busy = null;
       void this.render();
@@ -1878,17 +1889,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (starting && !this.#canExecute(initial)) return;
     const rolling = starting || ["reply", "repeat"].includes(operation);
     if (rolling && privateRoll(event)) {
-      return ui.notifications.warn("Contests require public rolls. Use a solo check for private rolls.");
+      return warn("contest", "Contests require public rolls. Use a solo check for private rolls.");
     }
     const score = ["reply", "points", "feint", "reduce"].includes(operation) ? Number(button.closest(".gco-contest").querySelector("input").value) : null;
     if (operation === "points" && (!Number.isSafeInteger(score) || score < 1 || score > Number(button.dataset.limit))) {
-      return ui.notifications.warn("Enter a positive whole CP change within the available points.");
+      return warn("contest", "Enter a positive whole CP change within the available points.");
     }
     if (operation === "feint" && (!Number.isSafeInteger(score) || score <= 0)) {
-      return ui.notifications.warn("Enter the agreed penalty as a positive whole number.");
+      return warn("contest", "Enter the agreed penalty as a positive whole number.");
     }
     if (operation === "reply" && (!Number.isSafeInteger(score) || score < 3)) {
-      return ui.notifications.warn("Enter a whole effective score of at least 3.");
+      return warn("contest", "Enter a whole effective score of at least 3.");
     }
     const live = () => {
       const model = this.#selection();
@@ -1909,7 +1920,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       const saved = operation === "clearFeint" ? await spendFeint(initial, button.dataset)
         : starting ? await startContest(plan()?.plan, plan) : await contestAction(live, button.dataset, score);
-      if (!saved) ui.notifications.warn("Contest changed or unavailable. Review the current participants and rolls.");
+      if (!saved) warn("contest", "Contest changed or unavailable. Review the current participants and rolls.");
       else if (operation !== "close" && this.#selection().key === initial.key) this.#focusSection = "contests";
       if (saved && starting) {
         this.#markRolled(initial, isGrappling(initial.draft) ? "roll" : "feint");
@@ -1917,7 +1928,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     } catch (error) {
       console.error("GURPS Combat Oracle | Contest update failed", error);
-      ui.notifications.warn("Could not save the contest. Check combatant permissions and try again.");
+      warn("contest", "Could not save the contest. Check combatant permissions and try again.");
     } finally {
       this.#busy = null;
       void this.render();
@@ -1947,12 +1958,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       const technical = game.settings.get(MODULE_ID, GRAPPLING_RULESET) === "technical";
       const saved = await changeHold(model, game.user, technical, button.dataset, value);
-      if (!saved) ui.notifications?.warn(operation === "set" ? "Check the hold and enter whole control points of zero or more."
+      if (!saved) warn("hold", operation === "set" ? "Check the hold and enter whole control points of zero or more."
         : "Grapple unchanged. Check the current hold and permissions.");
       else if (operation === "start" && this.#selection().key === model.key) this.#focusSection = "holds";
     } catch (error) {
       console.error("GURPS Combat Oracle | Grapple update failed", error);
-      ui.notifications?.warn("Could not save the grapple. Ask the GM to check combatant permissions.");
+      warn("hold", "Could not save the grapple. Ask the GM to check combatant permissions.");
     } finally {
       this.#savingHold = false;
       void this.render();
@@ -1974,7 +1985,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!await setReadiness(combatant, ready)) throw new Error("Readiness update was canceled");
     } catch (error) {
       console.error("GURPS Combat Oracle | Readiness update failed", error);
-      ui.notifications?.error("Foundry could not update your readiness.");
+      notifyError("changeReadiness", "Foundry could not update your readiness.");
     } finally {
       this.#readinessPending.delete(key);
       this.refresh();
@@ -2006,21 +2017,21 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.refresh();
     } catch (error) {
       console.warn("GURPS Combat Oracle | Rules Lookup setting could not be saved", error);
-      ui.notifications?.warn("Foundry could not save your GURPS Rules Lookup preference.");
+      warn("toggleRulesLookup", "Foundry could not save your GURPS Rules Lookup preference.");
     }
   }
 
   static #searchRules(_event, button) {
-    if (!searchGRL(button.dataset.query)) ui.notifications?.warn("GURPS Rules Lookup search is unavailable.");
+    if (!searchGRL(button.dataset.query)) warn("searchRules", "GURPS Rules Lookup search is unavailable.");
   }
 
   static async #openRulePDF(_event, button) {
     try {
       if (await openRulePDF(button.dataset.pdf)) return;
-      ui.notifications?.warn("Configure an accessible PDF for this book in the GURPS Game Aid.");
+      warn("openRulePDF", "Configure an accessible PDF for this book in the GURPS Game Aid.");
     } catch (error) {
       console.warn("GURPS Combat Oracle | PDF could not be opened", error);
-      ui.notifications?.warn("The Game Aid could not open this PDF.");
+      warn("openRulePDF", "The Game Aid could not open this PDF.");
     }
   }
 
@@ -2102,7 +2113,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       await model.token.setManeuver(maneuver);
     } catch (error) {
       console.error("GURPS Combat Oracle | Restore failed", error);
-      ui.notifications?.warn("Restore the maneuver in the Game Aid.");
+      warn("restore", "Restore the maneuver in the Game Aid.");
     } finally {
       this.#busy = null;
       if (this.rendered) void this.render();
@@ -2123,7 +2134,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const cast = spell && castingPlan(model, spell, true);
     if (offerAuto && this.#automatic !== (game.settings.get(MODULE_ID, AUTO_EXECUTE) !== false)) {
       void game.settings.set(MODULE_ID, AUTO_EXECUTE, this.#automatic).catch(() =>
-        ui.notifications?.warn("Could not save the execution preference."));
+        warn("confirm", "Could not save the execution preference."));
     }
     this.#stopPlot();
     this.#confirmation = null;
@@ -2166,7 +2177,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       await whisper;
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver confirmation failed", error);
-      ui.notifications?.error("The Game Aid could not confirm the maneuver. Check the Combat Tracker and try again.");
+      notifyError("confirm", "The Game Aid could not confirm the maneuver. Check the Combat Tracker and try again.");
       return;
     } finally {
       this.#busy = null;
@@ -2209,32 +2220,32 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       return "";
     };
     const reason = recheck();
-    if (reason) return ui.notifications?.warn(reason);
+    if (reason) return warn("confirm", reason);
     if (prep?.next) {
       for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
         const problem = this.#prepReason(model, step);
-        if (problem) return ui.notifications?.warn(problem);
+        if (problem) return warn("confirm", problem);
       }
     }
     if (model.draft.route) {
       if (!await this.#move(autoAttack)) return;
       const changed = recheck();
-      if (changed) return ui.notifications?.warn(changed);
+      if (changed) return warn("confirm", changed);
     }
     if (prep?.next) {
       for (const step of prep.steps.filter(step => step.enabled && !step.done)) {
         const live = this.#selection();
         const current = bowPlan(live);
         if (current?.key !== prep.key || current.next?.id !== step.id || current.next.skill?.id !== step.skill?.id) {
-          return ui.notifications?.warn("Preparation changed. Review the remaining checks in Prep.");
+          return warn("confirm", "Preparation changed. Review the remaining checks in Prep.");
         }
         if (autoAttack) {
           const { reason } = this.#weaponCheck(live, false, live.target.distance);
-          if (reason) return ui.notifications?.warn(reason);
+          if (reason) return warn("confirm", reason);
         }
         if (!await this.#checkPreparation(live, current, event)) return;
         const changed = recheck();
-        if (changed) return ui.notifications?.warn(changed);
+        if (changed) return warn("confirm", changed);
       }
     }
     if (autoAttack) await this.#openWeapon(event, false);
@@ -2265,7 +2276,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const plan = currentGrapple(model);
     if (!plan || contestMode(model.draft)) return;
     const reason = this.#grappleReason(model, plan);
-    if (reason) return ui.notifications?.warn(reason);
+    if (reason) return warn("rollGrapple", reason);
     const { check, label, modifier } = plan;
     this.#stopPlot();
     this.#busy = `Rolling ${label}…`;
@@ -2282,7 +2293,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       return success === true ? "success" : completion.rolled ? "failure" : null;
     } catch (error) {
       console.error("GURPS Combat Oracle | Grappling check failed", error);
-      ui.notifications?.warn("Check the sheet and retry the grappling roll.");
+      warn("rollGrapple", "Check the sheet and retry the grappling roll.");
     } finally {
       this.#busy = null;
       if (this.rendered) void this.render();
@@ -2336,7 +2347,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const step = plan.next;
     const reason = this.#executionBlock(model) || this.#prepReason(model, step);
     if (reason) {
-      ui.notifications?.warn(reason);
+      warn("checkPreparation", reason);
       return false;
     }
     this.#stopPlot();
@@ -2353,11 +2364,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (result !== true && !completion.rolled) return false;
       const done = result === true;
       this.#drafts.update(model.key, updatePreparation(model.draft, plan, step.id, { done, failed: !done }));
-      if (!done) ui.notifications?.warn(`${step.label} failed. Execution stopped. Review Prep before continuing.`);
+      if (!done) warn("checkPreparation", `${step.label} failed. Execution stopped. Review Prep before continuing.`);
       return done;
     } catch (error) {
       console.error("GURPS Combat Oracle | Preparation check failed", error);
-      ui.notifications?.warn("Could not complete the preparation check. Review Prep before continuing.");
+      warn("checkPreparation", "Could not complete the preparation check. Review Prep before continuing.");
       return false;
     } finally {
       this.#busy = null;
@@ -2376,13 +2387,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       weapon: weaponRange(attack, effects.reason ? 0 : effects.extendedReach), toYards: value => value * factor });
     const route = suggestedRoute(token.document, grid, preview);
     if (!route || JSON.stringify(route) !== button.dataset.route) {
-      ui.notifications?.warn("The approach changed. Review the new position before queuing movement.");
+      warn("queueSuggestion", "The approach changed. Review the new position before queuing movement.");
       void this.render();
       return;
     }
     const check = assessRoute(token, grid, route, { allowance, factor, preview: true,
       countSpent: Boolean(this.#confirmedManeuver(model)) });
-    if (check.reason) return ui.notifications?.warn(check.reason);
+    if (check.reason) return warn("queueSuggestion", check.reason);
     this.#stopPlot();
     this.#focusSection = "move";
     this.#update({ route });
@@ -2434,7 +2445,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!model) return;
     const route = this.#routeWithWaypoint(model, point);
     if (!route) {
-      ui.notifications?.warn("Token position changed. Clear the path and plot it again.");
+      warn("addWaypoint", "Token position changed. Clear the path and plot it again.");
       return;
     }
     if (route.points.length && route !== model.draft.route) this.#update({ route });
@@ -2487,7 +2498,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const allowance = draftMoveAllowance(model);
     const check = assessRoute(token, grid, draft.route, { allowance, factor, countSpent: true, preview: false });
     if (check.reason) {
-      ui.notifications?.warn(check.reason);
+      warn("move", check.reason);
       return;
     }
     if (autoAttack) {
@@ -2496,7 +2507,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const measured = distance(grid, check.endpoint, center(planned.target.token));
       const { reason } = this.#weaponCheck(planned, false, measured);
       if (reason) {
-        ui.notifications?.warn(`Automatic move stopped. ${reason} Use Play move to move separately.`);
+        warn("move", `Automatic move stopped. ${reason} Use Play move to move separately.`);
         return;
       }
     }
@@ -2520,7 +2531,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         this.#movement.set(key, { turn, message: reached
           ? "Move complete" : "Move stopped. Attack preview uses the actual position." });
       } else {
-        ui.notifications?.warn("Foundry prevented the move. Check the scene and try again.");
+        warn("move", "Foundry prevented the move. Check the scene and try again.");
       }
       this.#busy = null;
       if (this.rendered) void this.render();
@@ -2619,7 +2630,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     const reason = this.#maneuverActionReason(model, action, special);
     if (reason) {
-      ui.notifications?.warn(reason);
+      warn("runManeuverAction", reason);
       return;
     }
     this.#stopPlot();
@@ -2652,7 +2663,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver action failed", error);
-      ui.notifications?.error("The Game Aid could not complete this maneuver action.");
+      notifyError("runManeuverAction", "The Game Aid could not complete this maneuver action.");
     } finally {
       this.#busy = null;
       this.refresh();
@@ -2669,7 +2680,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const cast = castingPlan(model, spell, true);
     if (cast.reason || resourceReason(cast.plan) || resourceReason(cast.failure)) return;
     if (cast.resistance && (resistanceReason(live) || privateRoll(event))) {
-      return ui.notifications.warn("Choose a visible opponent and use public rolls to request resistance.");
+      return warn("castSpell", "Choose a visible opponent and use public rolls to request resistance.");
     }
     const mode = resourceMode();
     const previous = GURPS.lastTargetedRolls?.[token.id];
@@ -2706,12 +2717,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         this.#drafts.update(key, { casting: { ...casting, requestId: id, pending: cast.duration ? timer : null } });
         this.#focusSection = "resistance";
       }
-      if (!sent) ui.notifications.warn("Resolve resistance and duration at the table. No timer started.");
+      if (!sent) warn("castSpell", "Resolve resistance and duration at the table. No timer started.");
     }
     if (!hidden && success === false && cast.failure && result && !result.isBlind && !result.isCritFailure) {
       await this.#recordCosts(model, cast.failure, mode);
     } else if (hidden || success !== true || cast.cost == null) {
-      ui.notifications.warn("Spell rolled. Resolve this outcome and any FP cost at the table.");
+      warn("castSpell", "Spell rolled. Resolve this outcome and any FP cost at the table.");
     } else if (!result?.isCritSuccess) await this.#recordCosts(model, cast.plan, mode);
   }
 
@@ -2728,7 +2739,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#busy = "Resolving resistance…";
     try {
       const result = await resolveResistance(live, button.dataset, score, event);
-      if (!result) return ui.notifications.warn("Check the request, public roll mode and effective resistance score.");
+      if (!result) return warn("resistance", "Check the request, public roll mode and effective resistance score.");
       const casting = model.draft.casting;
       if (["applied", "resisted", "cancelled"].includes(result) && casting.requestId === id) {
         const start = result === "applied" && casting.pending?.id === id;
@@ -2738,7 +2749,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     } catch (error) {
       console.warn("GCO | Resistance", error);
-      ui.notifications.warn("Review the resistance result before retrying.");
+      warn("resistance", "Review the resistance result before retrying.");
     } finally {
       this.#busy = null;
       void this.render();
@@ -2763,7 +2774,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         }
         if (operation === "dismiss") this.#drafts.update(key, { casting: { ...casting, active: casting.active.filter(row => row.id !== id) } });
       } catch {
-        ui.notifications.warn("Could not update the shared timer. Check combatant ownership and retry.");
+        warn("activeSpell", "Could not update the shared timer. Check combatant ownership and retry.");
       } finally {
         this.#busy = null;
         dashboard?.refresh();
@@ -2773,7 +2784,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     if (operation !== "maintain" || !item.dueNow || !this.#canAct(model)) return;
     const plan = spellCost(token.actor, `Maintain ${item.label}`, item.maintain);
-    if (resourceReason(plan)) return ui.notifications.warn(plan.warning);
+    if (resourceReason(plan)) return warn("activeSpell", plan.warning);
     this.#busy = "Maintaining spell…";
     void this.render();
     try {
@@ -2782,7 +2793,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#drafts.update(key, { casting: { ...casting, active } });
       dashboard?.refresh();
       if (shared && !await shareTimer(model.combatant, active.find(row => row.id === id), true).catch(() => false)) {
-        ui.notifications.warn("Spell maintained locally. The shared timer could not be updated.");
+        warn("activeSpell", "Spell maintained locally. The shared timer could not be updated.");
       }
     } finally {
       this.#busy = null;
@@ -2831,7 +2842,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         this.#receipts.set(key, receipt);
       }
       if (receipt.notes.length) {
-        ui.notifications.warn(receipt.notes.join(" "));
+        warn("recordCosts", receipt.notes.join(" "));
         const run = this.#runs.get(key);
         if (run?.running) run.pause = true;
       }
@@ -2839,7 +2850,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     } catch (error) {
       // The native roll has completed. A bookkeeping failure must not retry it.
       console.error("GURPS Combat Oracle | Resource check failed", error);
-      ui.notifications.warn("Roll completed. Verify deductions on the sheet before continuing.");
+      warn("recordCosts", "Roll completed. Verify deductions on the sheet before continuing.");
       const run = this.#runs.get(key);
       if (run?.running) run.pause = true;
     }
@@ -2858,10 +2869,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const { effortTurns } = this.#drafts.get(key);
         if (once && effortTurns[once] === receipt.turn) this.#drafts.update(key, { effortTurns: { ...effortTurns, [once]: "" } });
       }
-      else ui.notifications.warn("Resources changed. Review the current sheet before correcting it manually.");
+      else warn("undoResources", "Resources changed. Review the current sheet before correcting it manually.");
     } catch (error) {
       console.error("GURPS Combat Oracle | Resource undo failed", error);
-      ui.notifications.warn("Could not complete the undo. Check the sheet.");
+      warn("undoResources", "Could not complete the undo. Check the sheet.");
     } finally {
       this.#busy = null;
       void this.render();
@@ -2900,7 +2911,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { hit, live, attack, reason } = review;
     const run = hit.index == null ? null : this.#runs.get(model.key);
     if (run?.running || (hit.defense && operation === "defended")) return;
-    if (operation === "roll" && reason) return ui.notifications.warn(reason);
+    if (operation === "roll" && reason) return warn("resolveDamage", reason);
     this.#busy = "Resolving damage…";
     void this.render();
     try {
@@ -2910,7 +2921,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         // Game Aid's attackdamage wrapper reparses the sheet and drops the planned location.
         const parsed = GURPS.parselink?.(hit.formula)?.action;
         if (!["damage", "deriveddamage"].includes(parsed?.type)) {
-          return ui.notifications.warn("Use the sheet for this damage formula, then skip damage here.");
+          return warn("resolveDamage", "Use the sheet for this damage formula, then skip damage here.");
         }
         const action = { ...parsed, hitlocation: parsed.hitlocation || hit.step.locationId,
           att: foundry.utils.getProperty(hit.source, `system.${attack.id}`), blindroll: rollIsBlind(event) };
@@ -2918,7 +2929,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         delete action.costs;
         if (hit.bonus) Object.assign(action, { mod: String(hit.bonus), desc: "GCO damage" });
         const rolled = await GURPS.performAction(action, hit.source, event, [live.target.name]);
-        if (rolled !== true) return ui.notifications.warn("Damage not confirmed. Check chat before retrying.");
+        if (rolled !== true) return warn("resolveDamage", "Damage not confirmed. Check chat before retrying.");
       }
       this.#hits.delete(model.key);
       if (run) {
@@ -2930,7 +2941,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     } catch (error) {
       console.error("GURPS Combat Oracle | Damage failed", error);
-      ui.notifications.warn("Check chat before retrying or skipping damage.");
+      warn("resolveDamage", "Check chat before retrying or skipping damage.");
     } finally {
       this.#busy = null;
       void this.render();
@@ -2976,18 +2987,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       if (operation !== "execute" || !row.execute || row.response !== "attack") return;
       if (model.draft.armedWait?.requestDefense && privateRoll(event)) {
-        ui.notifications.warn("Use a public roll for shared defense, or resolve the reaction at the table.");
+        warn("waitAction", "Use a public roll for shared defense, or resolve the reaction at the table.");
         return;
       }
       const reason = this.#reactionReason(model, reactionModel(model, row));
-      if (reason) return ui.notifications.warn(reason);
+      if (reason) return warn("waitAction", reason);
       const claim = await transition(combat, combatant, row, "claim");
       if (!claim) return;
       const latest = this.#selection();
       const live = latest.key === key && latest.turn === turn && reactionModel(latest, claim);
       if (!live || game.paused || (live.draft.requestDefense && privateRoll(event)) || this.#reactionReason(latest, live)) {
         await transition(combat, combatant, claim, "retry");
-        return ui.notifications.warn("Wait changed. Review the reaction again.");
+        return warn("waitAction", "Wait changed. Review the reaction again.");
       }
       const result = await this.#openWeapon(event, false, live, claim);
       this.#busy = "Saving reaction…";
@@ -2996,7 +3007,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (result === "success" && !privateRoll(event)) ui.notifications.info("Reaction succeeded. Resolve defense and damage at the table.");
     } catch (error) {
       console.error("GURPS Combat Oracle | Wait failed", error);
-      ui.notifications.warn("Check roll history and the Wait status before retrying.");
+      warn("waitAction", "Check roll history and the Wait status before retrying.");
     } finally {
       this.#busy = null;
       void this.render();
@@ -3012,15 +3023,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (isGrappling(model.draft)) return;
     const { token, target } = model;
     const prep = !damage && bowPlan(model);
-    if (prep?.next) return ui.notifications?.warn(`Complete ${prep.next.label} first.`);
+    if (prep?.next) return warn("openWeapon", `Complete ${prep.next.label} first.`);
     const { attack, resources, effects, roll, handoff, reason } = this.#weaponCheck(model, damage, target?.distance);
     if (reason) {
-      ui.notifications?.warn(reason);
+      warn("openWeapon", reason);
       return;
     }
     const defender = !damage && model.draft.requestDefense && defenseTarget(model);
     if (defender && privateRoll(event)) {
-      ui.notifications.warn("Use public rolls or turn off Request defense.");
+      warn("openWeapon", "Use public rolls or turn off Request defense.");
       return;
     }
     this.#stopPlot();
@@ -3058,10 +3069,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
               const current = latest.turn === model.turn && pendingFeint(latest);
               if (current?.id === feint.id && current.revision === feint.revision && await spendFeint(latest, feint)) {
                 penalty = feint.amount;
-              } else ui.notifications.warn("Feint changed. Check the defense modifier with the GM.");
+              } else warn("openWeapon", "Feint changed. Check the defense modifier with the GM.");
             } catch (error) {
               console.warn("GCO could not record the Feint", error);
-              ui.notifications.warn("Attack rolled. Resolve the Feint manually and clear it before another roll.");
+              warn("openWeapon", "Attack rolled. Resolve the Feint manually and clear it before another roll.");
             }
           }
           this.#hits.delete(model.key);
@@ -3070,7 +3081,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           const rollMode = game.settings.settings?.has("core.messageMode") ? "messageMode" : "rollMode";
           if (guided && !game.user.isGM && (action.blindroll || (rolled && result.isBlind)
             || ["blind", "blindroll"].includes(game.settings.get("core", rollMode)))) {
-            ui.notifications.warn("Blind roll completed. Ask the GM to resolve the outcome.");
+            warn("openWeapon", "Blind roll completed. Ask the GM to resolve the outcome.");
             return "unresolved";
           }
         }
@@ -3090,7 +3101,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
           } catch (error) {
             console.error("GURPS Combat Oracle | Defense request failed", error);
           }
-          ui.notifications.warn("Attack rolled. No defense request was confirmed. Resolve it manually.");
+          warn("openWeapon", "Attack rolled. No defense request was confirmed. Resolve it manually.");
           return "unresolved";
         }
         if (hit && success === true) this.#hits.set(model.key, hit);
@@ -3099,7 +3110,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     } catch (error) {
       console.error("GURPS Combat Oracle | Weapon roll failed", error);
       if (claim) throw error;
-      ui.notifications?.error(damage ? "The Game Aid could not open the damage roll."
+      notifyError("openWeapon", damage ? "The Game Aid could not open the damage roll."
         : "The Game Aid could not open the attack roll.");
     } finally {
       this.#busy = null;
@@ -3145,7 +3156,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       await this.#changeReadiness(model, false);
     } catch (error) {
       console.error("GURPS Combat Oracle | Could not end turn", error);
-      ui.notifications?.error("Foundry could not advance initiative. Check the Combat Tracker.");
+      notifyError("endTurn", "Foundry could not advance initiative. Check the Combat Tracker.");
     } finally {
       this.#busy = null;
       if (this.rendered) void this.render();

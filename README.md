@@ -11,9 +11,18 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.39
+## Beta feedback
 
-See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.40.
+1. Click the speech bubble beside **Advanced** in the planner or GM dashboard. You can also open **? → Report feedback** in the planner.
+2. Choose **Bug**, **Rules**, **Usability**, **Suggestion** or **Performance**. Start with a short summary for the issue title, then describe what you expected, what happened and how to reproduce it.
+3. Check the preview. **Include diagnostics** adds versions, role, view, combatant count, selected settings and, in the planner, the maneuver and current step. Up to five warning or error codes from the past ten minutes can appear. GCO keeps these codes in memory and excludes notification text, character names, chat and world data from automatic diagnostics.
+4. **Open GitHub** sends the draft in a URL that may appear in browser history. Remove private details first. Sign in, review and submit on GitHub to publish the issue. **Copy report** lets you share it with your GM without an account. If the draft is too long for a link, copy it, choose **New issue** and paste the title and body into the matching template.
+
+You can also [file an issue directly](https://github.com/Aether42/gurps-combat-oracle/issues/new/choose). Keep the category prefix in the title so GitHub Actions can apply the beta-feedback label and the category label when the issue opens. Suggestions use the enhancement label.
+
+## First turn in dev.40
+
+See the [rules coverage audit](docs/rules-coverage.md) for supported workflows, manual decisions and the proposed work for dev.41.
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 

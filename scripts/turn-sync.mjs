@@ -1,3 +1,4 @@
+import { warn } from "./feedback.mjs";
 import { newRun, readQueue } from "./action-queue.mjs";
 import { MODULE_ID as scope } from "./state.mjs";
 const initiative = combat => combat?.getFlag?.(scope, "initiative");
@@ -53,7 +54,7 @@ export async function reserve(model, current, action, connected = online) {
     && (game.user.isGM || (doc.isOwner && token.isOwner && actor.isOwner));
   if (!valid()) return false;
   const blocked = () => {
-    ui.notifications.warn("Another owner is acting. Check chat and retry when they finish or after two minutes.");
+    warn("turn-sync", "Another owner is acting. Check chat and retry when they finish or after two minutes.");
     return false;
   };
   if (activeLease(combat, doc)) return blocked();
@@ -69,13 +70,13 @@ export async function reserve(model, current, action, connected = online) {
       await write();
     } catch (error) {
       console.warn("GCO could not reserve the combatant", error);
-      ui.notifications.warn("Could not reserve this action. Check your connection and combatant permissions before retrying.");
+      warn("turn-sync", "Could not reserve this action. Check your connection and combatant permissions before retrying.");
       return false;
     }
     await new Promise(resolve => setTimeout(resolve, 120));
     if (read()?.id !== id) return blocked();
     if (!valid() || !current()) {
-      ui.notifications.warn("Combat changed. Review the current turn before retrying.");
+      warn("turn-sync", "Combat changed. Review the current turn before retrying.");
       return false;
     }
     // Dialogs can remain open longer than the original two-minute lease.

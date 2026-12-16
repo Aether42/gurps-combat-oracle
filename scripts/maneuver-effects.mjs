@@ -1,3 +1,4 @@
+import { warn } from "./feedback.mjs";
 import { MODULE_ID } from "./state.mjs";
 
 const FLAG = "maneuverInterruption";
@@ -92,7 +93,7 @@ export async function rollConcentrationCheck(combat, token) {
         [`flags.${MODULE_ID}.${FLAG}`]: { ...marker, combat: combat.id, concentrate: turnContext(combat, token) ?? check.round },
         [`flags.${MODULE_ID}.-=${CONCENTRATION}`]: null
       });
-      globalThis.ui?.notifications?.warn("Will−3 failed. Concentration was lost.");
+      warn("maneuver-effects", "Will−3 failed. Concentration was lost.");
     } else if (current.count > 1) {
       await document.setFlag(MODULE_ID, CONCENTRATION, { ...current, count: current.count - 1 });
       next = true;
@@ -101,7 +102,7 @@ export async function rollConcentrationCheck(combat, token) {
     }
   } catch (error) {
     console.warn("GURPS Combat Oracle | Concentration check could not be completed", error);
-    globalThis.ui?.notifications?.warn("GCO could not complete the Will−3 check. Retry it in the planner.");
+    warn("maneuver-effects", "GCO could not complete the Will−3 check. Retry it in the planner.");
   } finally {
     rolling.delete(key);
   }
@@ -164,7 +165,7 @@ export function installManeuverTracking(TokenActions) {
       }
     } catch (error) {
       console.warn("GURPS Combat Oracle | Defense interruption could not be saved", error);
-      globalThis.ui?.notifications?.warn("GCO could not update maneuver progress after active defense.");
+      warn("maneuver-effects", "GCO could not update maneuver progress after active defense.");
     }
     return result;
   };

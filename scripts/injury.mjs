@@ -1,3 +1,4 @@
+import { warn } from "./feedback.mjs";
 import { branch, epoch, online } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { ROLL_CHECK } from "./maneuver-effects.mjs";
@@ -161,12 +162,12 @@ export async function resolveInjury(model, operation, modifier, event, TokenActi
   }
   if ((operation === "shock" && view.canQueue) || (operation === "adjust" && view.adjust)) {
     const amount = operation === "shock" ? view.shock : /^[0-4]$/.test(value) ? Number(value) : NaN;
-    if (!Number.isInteger(amount)) return ui.notifications.warn("Choose a shock penalty from 0 to 4.");
+    if (!Number.isInteger(amount)) return warn("injury", "Choose a shock penalty from 0 to 4.");
     if (amount) {
       const actions = await TokenActions?.fromToken(token);
-      if (!actions || !fresh()) return ui.notifications.warn("Check shock in the Game Aid.");
+      if (!actions || !fresh()) return warn("injury", "Check shock in the Game Aid.");
       actions.currentTurn = view.shockRound;
-      if (actions.getNextTurnEffects().some(shockId)) return ui.notifications.warn("Check shock in the Game Aid.");
+      if (actions.getNextTurnEffects().some(shockId)) return warn("injury", "Check shock in the Game Aid.");
       await actions.addToNextTurn(["shock" + amount]);
     }
     const changes = {};
@@ -192,9 +193,9 @@ export async function resolveInjury(model, operation, modifier, event, TokenActi
   let passed = operation === "pass";
   let unconscious = operation === "out";
   if (operation === "roll") {
-    if (privateRoll(event)) return ui.notifications.warn("Use a public HT roll or record the result in Advanced.");
+    if (privateRoll(event)) return warn("injury", "Use a public HT roll or record the result in Advanced.");
     const mod = advanced ? Number(modifier ?? view.penalty) : view.penalty;
-    if (!Number.isSafeInteger(mod) || Math.abs(mod) > 99) return ui.notifications.warn("Enter a whole HT modifier between −99 and 99.");
+    if (!Number.isSafeInteger(mod) || Math.abs(mod) > 99) return warn("injury", "Enter a whole HT modifier between −99 and 99.");
     const action = GURPS.parselink("HT")?.action;
     if (!action) throw new Error("HT roll unavailable");
     const previous = GURPS.lastTargetedRolls?.[token.id];
@@ -204,10 +205,10 @@ export async function resolveInjury(model, operation, modifier, event, TokenActi
     const last = GURPS.lastTargetedRolls?.[token.id];
     const rolled = last && last !== previous && last.fromUser === game.user.id && last.thing === (action.name ?? "HT");
     if ((last !== previous && last?.isBlind) || (!rolled && !completion.rolled && result !== true)) return;
-    if (!fresh()) return ui.notifications.warn("The injury or turn changed. Review the roll in chat before recording it.");
+    if (!fresh()) return warn("injury", "The injury or turn changed. Review the roll in chat before recording it.");
     passed = result === true;
     if (!passed && kind === "knockdown") {
-      if (!rolled || !Number.isFinite(last.margin)) return ui.notifications.warn("Check the margin in chat and record the result in Advanced.");
+      if (!rolled || !Number.isFinite(last.margin)) return warn("injury", "Check the margin in chat and record the result in Advanced.");
       unconscious = last.isCritFailure || last.margin <= -5;
     }
   }

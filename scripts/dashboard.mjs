@@ -1,3 +1,4 @@
+import { warn, openFeedback } from "./feedback.mjs";
 import { activeLease, epoch, online, planOwner, reserve } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { maneuverLabel } from "./gurps.mjs";
@@ -292,7 +293,10 @@ export function installDashboard(openPlanner, localTimers) {
       id: MODULE_ID + "-dashboard", classes: ["gco-window", "gco-gm"],
       window: { title: "GCO · Combat dashboard", icon: "fa-solid fa-list-check", resizable: true },
       position: { width: 700, height: 570 },
-      actions: { view: CombatDashboard.#view, command: CombatDashboard.#command }
+      actions: {
+        view: CombatDashboard.#view, command: CombatDashboard.#command,
+        feedback(_event, button) { openFeedback(button.ownerDocument, { advanced: this.#advanced, dashboard: true }); }
+      }
     };
     static PARTS = {
       body: { template: `modules/${MODULE_ID}/templates/dashboard.hbs`, scrollable: [".gco-roster"] }
@@ -328,11 +332,11 @@ export function installDashboard(openPlanner, localTimers) {
       this.#busy = true;
       try {
         if (!await dashboardAction(game.combats.active, button.dataset, this.#advanced, openPlanner)) {
-          ui.notifications.warn("Combat changed or the action is unavailable. Review the refreshed dashboard.");
+          warn("dashboard", "Combat changed or the action is unavailable. Review the refreshed dashboard.");
         }
       } catch (error) {
         console.warn("GURPS Combat Oracle | Dashboard action", error);
-        ui.notifications.warn("Could not finish the action. Check the combatant before retrying.");
+        warn("dashboard", "Could not finish the action. Check the combatant before retrying.");
       } finally {
         this.#busy = false;
         if (this.rendered) void this.render();

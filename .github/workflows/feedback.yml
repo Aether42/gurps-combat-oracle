@@ -1,0 +1,34 @@
+name: Label beta feedback
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label reports from GCO and the issue templates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+        shell: bash
+        run: |
+          case "$TITLE" in
+            "[Bug] "*) category=bug ;;
+            "[Rules] "*) category=rules ;;
+            "[Usability] "*) category=usability ;;
+            "[Suggestion] "*) category=enhancement ;;
+            "[Performance] "*) category=performance ;;
+            *) exit 0 ;;
+          esac
+          for label in beta-feedback "$category"; do
+            gh api "repos/$GH_REPO/labels/$label" --silent 2>/dev/null ||
+              gh label create "$label" --color 6654A3 ||
+              gh api "repos/$GH_REPO/labels/$label" --silent
+          done
+          gh issue edit "$ISSUE" --add-label "beta-feedback,$category"

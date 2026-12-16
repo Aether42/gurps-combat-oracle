@@ -332,6 +332,31 @@
 .gco-planner .gco-mode button { width: auto; min-height: 26px; padding: 3px 9px; border-color: transparent; font-size: 12px; color: var(--gco-muted); background: transparent; }
 .gco-planner .gco-mode button[aria-pressed="true"] { color: var(--gco-accent); background: var(--gco-selected); border-color: #a97c46; font-weight: 700; }
 .gco-planner .gco-phase > button { flex: none; width: 27px; min-height: 27px; padding: 2px; border-radius: 50%; }
+.gco-phase > strong { min-width: 0; overflow-wrap: anywhere; }
+dialog.gco-feedback {
+  width: min(490px, 96vw); max-height: 94dvh; overflow: auto; box-sizing: border-box;
+  margin: auto; padding: 16px; border: 1px solid #68645e; border-radius: 10px;
+  background: #161a1c; color: #f4efe5; font: 14px/1.4 system-ui, sans-serif;
+  color-scheme: dark; box-shadow: 0 12px 50px #0009;
+}
+.gco-feedback::backdrop { background: #0009; }
+.gco-feedback header, .gco-feedback footer, .gco-feedback .gco-include { display: flex; align-items: center; gap: 8px; }
+.gco-feedback header { justify-content: space-between; }
+.gco-feedback h2 { margin: 0; border: 0; font: bold 20px system-ui; color: #f0bd79; }
+.gco-feedback label { display: grid; gap: 4px; margin-top: 10px; font-weight: 600; }
+.gco-feedback textarea, .gco-feedback select, .gco-feedback button, .gco-feedback a {
+  width: 100%; min-width: 0; height: auto; box-sizing: border-box; padding: 7px;
+  background: #22282b; border: 1px solid #696f70; border-radius: 5px; color: inherit; font: 14px/1.35 system-ui;
+}
+.gco-feedback textarea { resize: vertical; }
+.gco-feedback textarea[readonly] { font: 12px/1.4 monospace; color: #dbd7ce; }
+.gco-feedback header button { width: 30px; font-size: 20px; padding: 0; }
+.gco-feedback p, .gco-feedback small { display: block; color: #cec9bf; font-size: 12px; margin: 9px 0; }
+.gco-feedback footer { flex-wrap: wrap; }
+.gco-feedback footer > * { flex: 1 1 120px; text-align: center; }
+.gco-feedback a { color: #201808; background: #f0bd79; font-weight: 700; text-decoration: none; }
+.gco-feedback button:disabled, .gco-feedback a:not([href]) { opacity: .5; cursor: default; }
+.gco-feedback :focus-visible { outline: 2px solid #f0bd79; outline-offset: 2px; }
 .gco-planner .gco-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: 20vh; overflow: auto; }
 .gco-planner .gco-steps button { width: auto; white-space: normal; overflow-wrap: anywhere; }
 .gco-basic .gco-body { gap: 12px; }

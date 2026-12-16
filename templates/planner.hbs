@@ -90,6 +90,7 @@
 <section data-gco-turn="{{turn}}" class="gco-planner {{#if advanced}}gco-advanced{{else}}gco-basic{{/if}}">
   {{#if emptyMessage}}
     <p class="gco-empty">{{emptyMessage}}</p>
+    <button type="button" data-action="feedback">Report feedback</button>
   {{else}}
     <div class="gco-phase" data-tone="{{phase.tone}}">
       <strong role="status">{{phase.label}}</strong>
@@ -97,6 +98,7 @@
         <button type="button" data-action="toggleView" data-view="basic" aria-pressed="{{#if advanced}}false{{else}}true{{/if}}">Basic</button>
         <button type="button" data-action="toggleView" data-view="advanced" aria-pressed="{{#if advanced}}true{{else}}false{{/if}}">Advanced</button>
       </div>
+      <button type="button" data-action="feedback" aria-label="Report feedback" title="Report feedback"><i class="fa-solid fa-comment" aria-hidden="true"></i></button>
       <button type="button" data-action="jump" data-id="help" aria-label="Planner help" aria-expanded="{{helpOpen}}" data-tooltip="How to prepare and play a turn">?</button>
     </div>
     {{#if advanced}}
@@ -115,6 +117,7 @@
     {{#if helpOpen}}
       <aside class="gco-guide" data-section="help" aria-label="Planner help">
         <div class="gco-queue-row"><h3>How to play a turn</h3><button type="button" class="gco-link" data-action="jump" data-id="help">Close help</button></div>
+        <button type="button" data-action="feedback">Report feedback</button>
         <p><b>Prepare</b> while others act. Ready shares your status. {{#if advanced}}Use the shortcuts above to jump between sections.{{else}}More options opens extra controls. Advanced shows the full plan, modifiers and queue editor.{{/if}}</p>
         <p><b>Repeat last turn</b> loads your last confirmed plan. <b>Favorites</b> saves named drafts for this actor. Load, review and confirm to play. Use Advanced to manage favorites.</p>
         {{#if movementSection}}<p><b>Move</b> by queuing a path first. Plot path lets you click waypoints or drag a preview. Escape finishes plotting.</p>{{/if}}
