@@ -197,6 +197,182 @@ async function setupContest(mode = "quick", kind = "grapple") {
   return world;
 }
 
+async function setupWait(mode = "assisted", trigger = "move", response = "attack") {
+  const w = await setupParticipants();
+  const read = game.settings.get;
+  game.settings.get = (scope, key) => key === "waitMode" ? mode : read(scope, key);
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, wait: { flags: { gurps: { move: "none" } } } }) };
+  const rolls = [];
+  GURPS.performAction = data => { rolls.push(data); return w.cancel ? false : true; };
+  const notes = [];
+  ui.notifications.info = note => notes.push(note);
+  w.chooseManeuver("wait");
+  w.edit("", "wait.trigger", trigger);
+  w.edit("", "wait.note", "If the guard moves");
+  w.edit("", "wait.response", response);
+  w.edit("", "wait.modifier", "-2");
+  const context = () => w.planner._prepareContext();
+  const view = async () => (await context()).waiting;
+  const react = async (operation, row) => {
+    const current = await context();
+    return w.action("waitAction", { dataset: { ...(row ?? current.waiting), turn: current.turn, operation } });
+  };
+  const start = async () => {
+    await queueControls(w).confirm();
+    assert.equal((await view())?.state, "armed");
+    w.combat.turn = 1;
+    w.combat.combatant = w.foe;
+  };
+  const moved = async () => {
+    w.hooks.updateToken(w.guard.document, { x: 1 });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  return Object.assign(w, { start, view, react, moved, rolls, context, notes });
+}
+
+test("assisted Wait saves private roll inputs, prompts once and leaves initiative unchanged", async () => {
+  const w = await setupWait();
+  assert.equal(w.settings.get("waitMode").default, "assisted");
+  assert.ok(w.settings.get("waitMode").restricted);
+  await w.start();
+  assert.equal(w.pc.flags.waitReaction.modifier, undefined);
+  assert.equal(w.pc.flags.waitReaction.label, undefined);
+  w.chooseManeuver("attack");
+  w.edit("", "wait.modifier", "4");
+  w.action("target", { dataset: { id: "" } });
+  await w.moved();
+  const row = await w.view();
+  assert.equal(row.state, "ready");
+  assert.equal(row.skill, 12);
+  await w.moved();
+  assert.equal((await w.view()).revision, row.revision);
+  assert.equal(w.rolls.length, 0);
+  await Promise.all([w.react("execute", row), w.react("execute", row)]);
+  await w.react("execute", row);
+  assert.equal(w.rolls.length, 1);
+  assert.equal(w.rolls[0].mod, "-2");
+  assert.equal(w.rolls[0].itemPath, "@system.melee.a");
+  assert.equal(w.combat.combatant, w.foe);
+  assert.equal(w.combat.turn, 1);
+  assert.ok(!await w.view());
+});
+
+test("manual Wait ignores movement and handles a canceled roll without spending the reaction", async () => {
+  const w = await setupWait("manual");
+  await w.start();
+  await w.moved();
+  assert.equal((await w.view()).state, "armed");
+  await w.react("declare");
+  const first = await w.view();
+  w.cancel = true;
+  await w.react("execute");
+  const retry = await w.view();
+  assert.equal(retry.state, "ready");
+  assert.notEqual(retry.revision, first.revision);
+  w.cancel = false;
+  await w.react("execute", first);
+  assert.equal(w.rolls.length, 1);
+  await w.react("execute");
+  assert.equal(w.rolls.length, 2);
+});
+
+test("a later initiative keeps Wait across the round boundary and expires on the waiting combatant's own initiative", async () => {
+  const w = await setupWait("assisted", "turn", "table");
+  w.combat.turns.reverse();
+  w.combat.turn = 1;
+  await queueControls(w).confirm();
+  assert.equal((await w.view()).state, "armed");
+  w.combat.round++;
+  w.combat.turn = 0;
+  w.combat.combatant = w.foe;
+  w.hooks.updateCombat(w.combat, { round: w.combat.round, turn: 0 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok((await w.view()).execute);
+  w.combat.turn = 1;
+  w.combat.combatant = w.pc;
+  assert.equal(await w.view(), null);
+});
+
+test("an attack Wait requires a target but can arm before the target comes into range", async () => {
+  const w = await setupWait();
+  w.action("target", { dataset: { id: "" } });
+  assert.equal((await w.context()).canUse, false);
+  w.guard.document.getCenterPoint = () => ({ x: 8, y: 0 });
+  w.action("target", { dataset: { id: "guard" } });
+  await w.start();
+  await w.moved();
+  assert.match((await w.view()).reason, /reach/i);
+  await w.react("execute");
+  assert.equal(w.rolls.length, 0);
+  w.guard.document.getCenterPoint = () => ({ x: 1, y: 0 });
+  await w.react("execute");
+  assert.equal(w.rolls.length, 1);
+});
+
+test("GM approval blocks player execution and rejects old requests after a reset", async () => {
+  const w = await setupWait("gm");
+  await w.start();
+  await w.moved();
+  const pending = await w.view();
+  assert.equal(pending.state, "pending");
+  await w.react("approve");
+  await w.react("execute");
+  assert.equal(w.rolls.length, 0);
+  await w.react("reset");
+  game.user.isGM = true;
+  await w.react("approve", pending);
+  assert.equal((await w.view()).state, "armed");
+  game.user.isGM = false;
+  await w.react("declare");
+  assert.equal((await w.view()).state, "pending");
+  game.user.isGM = true;
+  await w.react("approve");
+  game.user.isGM = false;
+  await w.react("execute");
+  assert.equal(w.rolls.length, 1);
+});
+
+test("Wait ignores hidden movement, rechecks the live target and expires at the next turn", async () => {
+  const w = await setupWait();
+  await w.start();
+  w.guard.visible = false;
+  await w.moved();
+  assert.equal((await w.view()).state, "armed");
+  w.guard.visible = true;
+  await w.moved();
+  const ready = await w.view();
+  game.paused = true;
+  await w.react("execute");
+  game.paused = false;
+  w.guard.visible = false;
+  await w.react("execute");
+  assert.equal(w.rolls.length, 0);
+  w.guard.visible = true;
+  w.combat.round++;
+  w.combat.turn = 0;
+  w.combat.combatant = w.pc;
+  await w.react("execute", ready);
+  assert.ok(!await w.view());
+  assert.ok((await w.context()).canUse);
+  assert.equal(w.rolls.length, 0);
+});
+
+test("turn and maneuver events only suggest a matching Wait, and table responses require confirmation", async () => {
+  for (const kind of ["turn", "maneuver"]) {
+    const w = await setupWait("assisted", kind, "table");
+    await w.start();
+    await w.moved();
+    assert.equal((await w.view()).state, "armed");
+    if (kind === "turn") w.hooks.updateCombat(w.combat, { turn: 1 });
+    else w.hooks.updateActor(w.guard.actor, { system: { conditions: { maneuver: "attack" } } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await w.view()).state, "ready");
+    await w.react("finish");
+    assert.ok(!await w.view());
+    assert.equal(w.rolls.length, 0);
+  }
+});
+
 async function setupDefense() {
   const world = await setupParticipants();
   const { guard, edit, action, planner, select } = world;
@@ -222,6 +398,39 @@ async function setupDefense() {
   const defend = (operation, id) => action("defend", { dataset: { id, operation } });
   return Object.assign(world, { view, sent, defend }, queueControls(world));
 }
+
+test("Game Aid maneuver effects prompt the owner, ignore unrelated changes and allow GM dismissal", async () => {
+  const w = await setupWait("gm", "maneuver");
+  await w.start();
+  const effect = { parent: w.guard.actor, statuses: new Set(["maneuver"]) };
+  w.hooks.updateActiveEffect(effect, { img: "changed" });
+  assert.equal((await w.view()).state, "armed");
+  w.hooks.updateActiveEffect(effect, { flags: { gurps: { name: "attack" } } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await w.view()).state, "pending");
+  w.hooks.updateCombatant(w.pc, { flags: { "gurps-combat-oracle": w.pc.flags } });
+  assert.ok(w.notes.some(note => note.includes("Awaiting GM approval")));
+  game.user.isGM = true;
+  await w.react("dismiss");
+  w.hooks.createActiveEffect(effect);
+  assert.ok(!await w.view());
+});
+
+test("Ready opens the sheet only on request and remains available until marked resolved", async () => {
+  const w = await setupWait("manual", "manual", "ready");
+  let opened = 0;
+  w.token.actor.sheet = { render() { opened++; } };
+  await w.start();
+  await w.react("sheet");
+  assert.equal(opened, 0);
+  await w.react("declare");
+  await w.react("sheet");
+  assert.equal(opened, 1);
+  assert.ok((await w.view()).execute);
+  await w.react("finish");
+  assert.ok(!await w.view());
+  assert.equal(w.combat.combatant, w.foe);
+});
 
 test("an incoming request uses the native off-turn roll with the attack adjustment once", async () => {
   const world = await setupDefense();

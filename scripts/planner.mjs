@@ -1,5 +1,7 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { activeSpells, castingPlan, readCasting, spellCost, spellKey } from "./spellcasting.mjs";
+import { WAIT_MODES, TRIGGERS, RESPONSES, waitInputs, waitMode, currentWait, armWait, reactionModel,
+  waitControls, transition, detectWait, notifyWait } from "./wait.mjs";
 import { RESOURCE_MODES, ammoFor, expenditure, inventory, resourceKey, settle, totals, undoExpenditure } from "./resources.mjs";
 import { defenseResult, defenseTarget, defenseView, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
 import { attackModifiers, attackHandoff, circumstances, performAttack } from "./attack-modifiers.mjs";
@@ -91,7 +93,27 @@ function draftMoveAllowance(model) {
   return getMoveAllowance(token.actor, draft.maneuver, currentMove, !effects.reason && effects.extraStep ? "two-steps" : undefined);
 }
 
+function waitPlan(model) {
+  const { draft, target, token } = model;
+  if (draft.maneuver !== "wait") return null;
+  const input = draft.wait;
+  const attacks = getAttacks(token.actor);
+  const attack = attacks.find(item => item.id === input.attackId) ?? (!input.attackId && attacks.length === 1 ? attacks[0] : null);
+  const locations = getHitLocations(target?.token.actor);
+  const isAttack = input.response === "attack";
+  const reason = !target && (isAttack || input.trigger !== "manual") ? "Select a visible target for this Wait."
+    : isAttack && !attack ? "Select the prepared attack."
+    : isAttack && !locations.some(item => item.id === input.location) ? "Select a valid hit location." : "";
+  const menu = (source, selected) => choices(Object.entries(source).map(([id, label]) => ({ id, label })), selected);
+  const description = [TRIGGERS[input.trigger], target?.name, input.note, RESPONSES[input.response],
+    isAttack && attack?.label, isAttack && input.location, isAttack && input.modifier && `modifier ${input.modifier}`].filter(Boolean).join(" · ");
+  return { input, attack, reason, description, isAttack, mode: WAIT_MODES[waitMode()],
+    triggers: menu(TRIGGERS, input.trigger), responses: menu(RESPONSES, input.response),
+    attacks: choices(attacks, attack?.id), locations: choices(locations, input.location) };
+}
+
 function executionOptions(draft, prep) {
+  if (draft.maneuver === "wait") return { offerAuto: false };
   if (plannedSteps(draft).length) return { autoAttack: false, autoGrapple: false, offerAuto: true };
   // Shared rolls always require an explicit click after maneuver confirmation.
   if (contestMode(draft)) return { autoAttack: false, autoGrapple: false, offerAuto: Boolean(draft.route) };
@@ -230,6 +252,8 @@ async function whisperPlan(model) {
         lines.push([step.kind === "grapple" ? currentGrapple(live)?.label : step.kind, step.label,
           live.target?.name ?? "Unavailable", step.kind === "attack" && step.locationId, step.condition].filter(Boolean).join(" · "));
       }
+    } else if (draft.maneuver === "wait") {
+      lines.push(`Wait · ${TRIGGERS[draft.wait.trigger]} · ${RESPONSES[draft.wait.response]}`);
     } else if (draft.maneuver === CONCENTRATE) {
       const spell = getSpells(token.actor).find(entry => entry.id === draft.spellId);
       if (spell) lines.push(`Concentrate to cast ${spell.label}`);
@@ -415,6 +439,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       queueRun: TurnPlanner.#queueRun,
       undoResources: TurnPlanner.#undoResources,
       activeSpell: TurnPlanner.#activeSpell,
+      waitAction: TurnPlanner.#waitAction,
       hold: TurnPlanner.#hold,
       planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
@@ -536,6 +561,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   #available(model) {
     return model.key && !this.#busy && this.#applied.get(model.key)?.turn !== model.turn
+      && !waitPlan(model)?.reason && !currentWait(model.combat, model.combatant)
       && canUsePlan(model.combat, model.combatant, model.token, getManeuvers().some(entry => entry.id === model.draft.maneuver));
   }
 
@@ -636,6 +662,22 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const location = locations.find(entry => entry.id === draft.locationId);
     const onTurn = this.#onTurn(model);
     const activeManeuver = this.#confirmedManeuver(model);
+    const waiting = waitControls(model);
+    const preparationWait = !activeManeuver && waitPlan(model);
+    if (waiting) {
+      const live = reactionModel(model, waiting);
+      waiting.isAttack = waiting.response === "attack";
+      waiting.sheet = waiting.response === "ready";
+      waiting.available = !this.#busy && !game.paused;
+      if (waiting.isAttack) {
+        waiting.reason = this.#reactionReason(model, live);
+        if (live) {
+          const saved = draft.armedWait;
+          waiting.details = [saved.label, saved.location, saved.modifier && `modifier ${saved.modifier}`].filter(Boolean).join(" · ");
+          if (!waiting.reason) waiting.skill = this.#weaponCheck(live, false, live.target.distance).roll.skill;
+        }
+      }
+    }
     const confirmed = Boolean(activeManeuver);
     const contests = contestRows(model);
     const defenseRequest = defenseView(model, this.#defenseEdits.get(key));
@@ -699,7 +741,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       spell, feint: feintSkills?.find(entry => entry.id === draft.feintSkill),
       posture: postures?.find(entry => entry.id === draft.posture)
     };
-    const draftActions = grapple ? [{ id: "grappleRoll", label: `Roll ${grapple.label}` }] : maneuverActions(maneuver.id);
+    const draftActions = maneuver.id === "wait" ? [] : grapple
+      ? [{ id: "grappleRoll", label: `Roll ${grapple.label}` }] : maneuverActions(maneuver.id);
     const liveDefenses = defenseActions(currentManeuver);
     const reactions = liveDefenses.filter(action => !draftActions.some(entry => entry.id === action.id));
     const request = requestPlan(model, grapple);
@@ -832,6 +875,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       : selected.route ? "Suggested approach" : "Now";
     let summary = this.#confirmation === turn && planSummary({ selected, target: targetPicker?.target,
       attack, location, special, attackPlan, options: details?.options });
+    if (summary && preparationWait) summary.push(preparationWait.description, "Confirming arms Wait. Reactions require a separate click.");
     if (summary && spell) {
       const planned = castingPlan(model, spell, true);
       summary.push(planned.progressLabel, planned.cost == null ? "Resolve FP manually" : `On success · ${planned.cost} FP · ${RESOURCE_MODES[mode]}`);
@@ -876,6 +920,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     else if (onTurn && typeof token.setManeuver !== "function") status = "Game Aid maneuver unavailable";
     else if (onTurn) status = "Review your plan before confirming";
     else status = ready ? "Ready is visible in the tracker. Your draft stays private." : "Edit your draft while you wait.";
+    if (!this.#busy && waiting) status = `Wait · ${waiting.status}`;
+    else if (!this.#busy && preparationWait?.reason) status = preparationWait.reason;
 
     let executionHint = "";
     if (confirmed && block) executionHint = block;
@@ -945,7 +991,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       target: targetPicker?.target, targetPicker: targetPlan ? targetPicker : null, editing: !this.#busy, maneuverEditing,
       feintSkills: feintSkills && choices(feintSkills, draft.feintSkill), postures: postures && choices(postures, draft.posture),
       grid, gridName: grid.isHexagonal ? "Hex" : grid.isGridless ? "Gridless" : "Square",
-      canUse, status, confirmed, confirming: this.#confirmation === turn,
+      canUse, status, confirmed, waiting, preparationWait, confirming: this.#confirmation === turn,
       plotting: this.#plotKey === key, waypoints: draft.route?.points.length, hasRoute: Boolean(draft.route),
       moveHint, offerAuto, autoAttack, automatic: offerAuto && this.#automatic, paused: game.paused,
       restore: confirmed && currentManeuver !== activeManeuver && this.#canAct(model),
@@ -1015,6 +1061,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name?.startsWith("wait.")) {
+        const model = this.#selection();
+        if (model.draft?.maneuver !== "wait" || this.#confirmedManeuver(model)) return;
+        const field = name.slice(5);
+        if (!Object.hasOwn(model.draft.wait, field)) return;
+        return this.#update({ wait: waitInputs({ ...model.draft.wait, [field]: field === "modifier" ? number(value) : value }) });
+      }
       if (name === "casting") {
         const model = this.#selection();
         if (!model.draft || !model.pickSpellTarget || this.#busy) return;
@@ -1618,6 +1671,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const plannedGrapple = autoGrapple && currentGrapple(model);
     const automatic = offerAuto && this.#automatic && !game.paused;
     const plannedAttack = autoAttack && draftAttack(model);
+    const wait = waitPlan(model);
     const spell = model.pickSpellTarget && getSpells(model.token.actor).find(item => item.id === model.draft.spellId);
     const cast = spell && castingPlan(model, spell, true);
     if (offerAuto && this.#automatic !== (game.settings.get(MODULE_ID, AUTO_EXECUTE) !== false)) {
@@ -1635,6 +1689,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       if (model.token.actor.system.conditions.maneuver !== model.draft.maneuver) {
         throw new Error("Game Aid did not report the selected maneuver as active.");
+      }
+      if (wait) {
+        const armedWait = await armWait(model, wait.input, wait.attack, ammoFor(model.draft, wait.attack));
+        if (!armedWait) throw new Error("Wait could not be saved");
+        this.#drafts.update(model.key, { armedWait });
       }
       this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver,
         guided: game.settings.get(MODULE_ID, "guidedDamage") === true });
@@ -2348,8 +2407,61 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       reason: resourceReason(resources) || requestReason(model) || this.#rollReason(model, attack, actual) };
   }
 
-  async #openWeapon(event, damage, model = this.#selection()) {
-    if (model.key !== this.#renderedKey || !this.#canExecute(model)) return;
+  #reactionReason(model, live) {
+    if (!live) return "Use the original planner session or resolve at the table.";
+    if (model.token.actor.system.conditions?.maneuver !== "wait") return "Wait is no longer active on the sheet.";
+    if (!live.target) return "Prepared target unavailable.";
+    const attack = draftAttack(live);
+    if (!attack || attack.label !== model.draft.armedWait.label) return "Prepared attack changed. Resolve at the table.";
+    if (bowPlan(live)?.next) return "Preparation incomplete. Resolve at the table.";
+    return this.#weaponCheck(live, false, live.target.distance).reason;
+  }
+
+  static async #waitAction(event, button) {
+    const model = this.#selection();
+    const { combat, combatant, key, turn, token } = model;
+    const { id, revision, operation } = button.dataset;
+    if (!key || key !== this.#renderedKey || this.#busy || game.paused || turn !== button.dataset.turn) return;
+    const row = waitControls(model);
+    if (!row || row.id !== id || row.revision !== revision) return;
+    this.#busy = "Updating Wait…";
+    void this.render();
+    try {
+      if (operation === "sheet" && row.execute && row.response === "ready") return await token.actor.sheet.render(true);
+      if (["approve", "reset", "declare", "dismiss", "finish"].includes(operation)) {
+        await transition(combat, combatant, row, operation);
+        return;
+      }
+      if (operation !== "execute" || !row.execute || row.response !== "attack") return;
+      const reason = this.#reactionReason(model, reactionModel(model, row));
+      if (reason) return ui.notifications.warn(reason);
+      const claim = await transition(combat, combatant, row, "claim");
+      if (!claim) return;
+      const latest = this.#selection();
+      const live = latest.key === key && latest.turn === turn && reactionModel(latest, claim);
+      if (!live || game.paused || this.#reactionReason(latest, live)) {
+        await transition(combat, combatant, claim, "retry");
+        return ui.notifications.warn("Wait changed. Review the reaction again.");
+      }
+      const result = await this.#openWeapon(event, false, live, claim);
+      this.#busy = "Saving reaction…";
+      await transition(combat, combatant, claim, result ? "finish" : "retry");
+      if (result === "success" && !privateRoll(event)) ui.notifications.info("Reaction succeeded. Resolve defense and damage at the table.");
+    } catch (error) {
+      console.error("GURPS Combat Oracle | Wait failed", error);
+      ui.notifications.warn("Check roll history and the Wait status before retrying.");
+    } finally {
+      this.#busy = null;
+      void this.render();
+    }
+  }
+
+  async #openWeapon(event, damage, model = this.#selection(), claim = null) {
+    if (model.key !== this.#renderedKey) return;
+    if (claim) {
+      const row = currentWait(model.combat, model.combatant);
+      if (row?.revision !== claim.revision || row.state !== "resolving" || this.#onTurn(model) || game.paused) return;
+    } else if (!this.#canExecute(model)) return;
     if (isGrappling(model.draft)) return;
     const { token, target } = model;
     const prep = !damage && bowPlan(model);
@@ -2375,7 +2487,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         isMelee: attack.kind === "melee", isRanged: attack.kind === "ranged", blindroll: rollIsBlind(event)
       };
       if (!damage) {
-        const guided = this.#applied.get(model.key)?.guided;
+        const guided = !claim && this.#applied.get(model.key)?.guided;
         const hit = guided && captureDamage(model, attack, effects);
         const run = this.#runs.get(model.key);
         if (hit && run?.running) hit.index = run.results.length;
@@ -2421,6 +2533,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       } else await GURPS.performAction(action, token.actor, event, [target.name]);
     } catch (error) {
       console.error("GURPS Combat Oracle | Weapon roll failed", error);
+      if (claim) throw error;
       ui.notifications?.error(damage ? "The Game Aid could not open the damage roll."
         : "The Game Aid could not open the attack roll.");
     } finally {
@@ -2463,6 +2576,11 @@ Hooks.once("init", () => {
     hint: "After confirmation, play queued movement and start planned checks or a direct attack. Damage and End turn stay manual."
   });
   if (game.system.id !== "gurps") return;
+  game.settings.register(MODULE_ID, "waitMode", {
+    name: "Wait triggers", scope: "world", config: true, restricted: true, type: String,
+    choices: WAIT_MODES, default: "assisted", onChange: () => planner?.refresh(),
+    hint: "Manual uses declarations. Assisted suggests reactions. GM approval requires a ruling. Reactions always require a click."
+  });
   game.settings.register(MODULE_ID, "guidedDamage", {
     name: "Guide damage rolls", scope: "user", config: true, type: Boolean, default: true,
     hint: "Pause after successful attacks to review damage. Turn off for manual damage and uninterrupted queues. Applies to newly confirmed plans."
@@ -2523,8 +2641,12 @@ Hooks.once("init", () => {
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, (...args) => {
       if (hook === "updateCombatant") {
+        notifyWait(...args);
         notifyContest(...args);
         notifyDefense(...args);
+      }
+      if (["updateToken", "moveToken", "updateCombat", "updateActor", "createActiveEffect", "updateActiveEffect"].includes(hook)) {
+        void detectWait(hook, ...args).catch(error => console.warn("GURPS Combat Oracle | Wait detection failed", error));
       }
       planner?.refresh();
     });

@@ -4,6 +4,7 @@ import { readRoute } from "./movement.mjs";
 import { readGrappling } from "./grappling.mjs";
 import { readQueue } from "./action-queue.mjs";
 import { readCasting } from "./spellcasting.mjs";
+import { waitInputs, savedReaction } from "./wait.mjs";
 
 export const MODULE_ID = "gurps-combat-oracle";
 export const INTENT = "close-in-and-attack";
@@ -12,6 +13,7 @@ export const FILTERS = ["hostile", "neutral", "friendly", "all"];
 export function newDraft() {
   return {
     maneuver: "attack", attackId: null, targetId: "", locationId: "Torso",
+    wait: waitInputs(), armedWait: null,
     filter: defaultTargetFilter(INTENT), route: null, attackChoices: readAttackChoices(),
     pinned: null, defenseType: "none", defenseScore: null, spellId: "", spellTargetId: "", spellFilter: "", casting: readCasting(),
     feintSkill: "", posture: "", readyBow: "", preparations: {}, ammoLinks: {}, readiness: {}, effortTurns: {},
@@ -66,6 +68,8 @@ export class Drafts {
       draft.grappling = readGrappling(data?.grappling);
       draft.queue = readQueue(data?.queue);
       draft.casting = readCasting(data?.casting);
+      draft.wait = waitInputs(data?.wait);
+      draft.armedWait = savedReaction(data?.armedWait);
       for (const [key, value] of Object.entries(data?.effortTurns ?? {})) {
         if (/^[a-zA-Z]+$/.test(key) && typeof value === "string") draft.effortTurns[key] = value;
       }

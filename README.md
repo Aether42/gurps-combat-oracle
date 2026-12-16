@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.25
+## First turn in dev.26
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -55,6 +55,23 @@ Leave **Action queue** empty for the usual single action. To plan several rolls 
 - **Execute automatically** plays queued movement once and checks each step against the current target, sheet and position. Enabled bow preparation runs before each applicable roll. **Pause queue** stops after the current dialog. **Next** advances a single check or step. **Resume** continues until a pause, interruption or the end. After a canceled attack, choose **Retry**, **Skip step** or **Cancel remaining**. With guided damage off, use **Roll damage** on the matching successful row after resolving defense.
 - For **All-Out Attack (Feint)**, choose a skill and shared contest, add the Feint first, then add the follow-up attack. For **Attack**, you can mix grappling checks and direct attacks. A shared check stops for **Roll & request**. Review both rolls, apply any agreed changes, and choose **Next** or **Resume** before closing the contest. A repeat remains linked. Closing or replacing the contest early leaves the step unresolved. Skipping it does not close the shared request.
 - Draft steps are private and survive browser reloads. Changing maneuvers sets the queue aside until you switch back or clear it. Confirmation consumes the draft queue. Execution progress stays in the planner for this turn and browser session. Reloading during execution clears progress. Check the Game Aid roll history before recreating remaining steps.
+
+### Wait and reactive actions
+
+Choose **Wait** and select a trigger and response. Use **Table declaration** for conditions the group judges manually. For a visible target, GCO can also watch for movement, a maneuver change or the start of that target’s turn. An optional condition tells the table what to check. GCO does not interpret the text.
+
+The GM sets **Wait triggers** in world settings.
+
+| Mode | Trigger handling |
+| --- | --- |
+| Manual | The player or GM chooses **Declare trigger**. |
+| Assisted (default) | Supported events prompt the waiting player. Manual declaration is also available. |
+| GM approval | Detected events and player declarations need **Approve trigger**. A GM declaration counts as approval. |
+
+1. For **Attack**, select the sheet entry, hit location and a signed modifier. The target may still be out of range when you plan. Confirm Wait, then end your turn normally. This saves the response separately from your next draft. The shared combatant flag includes the trigger, condition, target ID, response type and status. Keep private information out of the condition. The attack selection, modifier, location and inventory link stay in your browser draft.
+2. On a possible trigger, select the waiting token and open GCO. For GM review, the GM selects that token too. Choose **Keep waiting** for a false alarm or **Dismiss Wait** to abandon the response. The GM can also mark a reaction resolved. The event observer runs on the user’s connected client in the relevant scene. If a hook is missed, use **Declare trigger**.
+3. **Confirm & roll** checks the target, range, readiness, resources and sheet again before opening the Game Aid attack. Resolve defense and damage at the table. A canceled roll leaves the response available. For **Ready**, open the sheet and complete the action there. For Ready or a table ruling, choose **Resolved at table** when finished.
+4. Reactions never advance initiative or pause another player’s movement. Coordinate the interruption at the table. An unused Wait expires at the waiting combatant’s next initiative, even across a round boundary. If a client disconnects during a reaction, check chat before the GM resolves or resets it.
 
 ### Active defense requests
 
@@ -161,7 +178,7 @@ The **Maneuver** menu in either view lists the Game Aid’s enabled choices, inc
 - **Attack** and the applicable All-Out Attack forms offer separate attack and damage rolls. **Move** offers queued movement, and **Do Nothing** offers **End turn**.
 - **Feint** and **All-Out Attack (Feint)** use the selected sheet combat skill. Choose a solo check or shared contest. Resolve any follow-up attack separately.
 - **Concentrate** tracks the selected spell across turns. Review the estimated costs, roll through the Game Aid when ready, then resolve spell effects at the table.
-- **Aim**, **Evaluate**, and **Wait** can set the planned target. Resolve the Wait trigger at the table. **Ready** and **Suppression Fire** open the Game Aid sheet for their actions.
+- **Aim** and **Evaluate** can set the planned target. **Wait** prepares a reaction for explicit confirmation off turn. **Ready** and **Suppression Fire** open the Game Aid sheet for their actions.
 - **Change Posture** applies the selected posture through the Game Aid. **All-Out Defense** forms offer their corresponding defense rolls while the maneuver is active, including on an opponent’s turn.
 
 ### Multi-turn maneuver progress

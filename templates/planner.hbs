@@ -107,6 +107,31 @@
       {{/if}}
     </header>
 
+    {{#with waiting}}
+      <section class="gco-grapple gco-wait" data-section="reaction" aria-label="Prepared reaction" tabindex="-1">
+        <h3>Wait · <strong role="status">{{status}}</strong></h3>
+        <p>{{triggerLabel}}{{#if targetName}} · {{targetName}}{{/if}}{{#if note}} · {{note}}{{/if}}</p>
+        <p><b>{{responseLabel}}</b>{{#if details}} · {{details}}{{/if}}{{#if skill}} · Skill {{skill}}{{/if}}</p>
+        {{#if reason}}<small class="gco-missing">{{reason}}</small>{{/if}}
+        {{#if execute}}<small>Confirm the trigger at the table. Initiative stays with the current combatant.</small>{{/if}}
+        {{#if available}}
+          <div class="gco-action-row">
+            {{#if declare}}<button type="button" data-action="waitAction" data-operation="declare" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Declare trigger</button>{{/if}}
+            {{#if approve}}<button type="button" class="gco-primary" data-action="waitAction" data-operation="approve" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Approve trigger</button>{{/if}}
+            {{#if execute}}
+              {{#if isAttack}}<button type="button" class="gco-primary" data-action="waitAction" data-operation="execute" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}" {{#if reason}}disabled{{/if}}>Confirm &amp; roll</button>{{/if}}
+              {{#if sheet}}<button type="button" class="gco-primary" data-action="waitAction" data-operation="sheet" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Open sheet for Ready</button>{{/if}}
+              <button type="button" data-action="waitAction" data-operation="finish" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Resolved at table</button>
+            {{else if gm}}
+              <button type="button" data-action="waitAction" data-operation="finish" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">GM resolve</button>
+            {{/if}}
+            {{#if reset}}<button type="button" data-action="waitAction" data-operation="reset" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Keep waiting</button>{{/if}}
+            {{#if dismiss}}<button type="button" class="gco-link" data-action="waitAction" data-operation="dismiss" data-id="{{id}}" data-revision="{{revision}}" data-turn="{{../turn}}">Dismiss Wait</button>{{/if}}
+          </div>
+        {{else if ../paused}}<small>Resume play to respond.</small>{{/if}}
+        <small class="gco-muted">Expires at your next turn. Resolve defense and damage separately.</small>
+      </section>
+    {{/with}}
     {{#with defenseRequest}}
       <section class="gco-grapple gco-defense" data-section="defense" aria-label="Active defense" tabindex="-1">
         <h3>{{#if incoming}}Incoming attack{{else}}Active defense{{/if}}</h3>
@@ -356,6 +381,23 @@
     {{/if}}
 
     {{#if targetPicker}}{{> gcoTargetPicker targetPicker}}{{/if}}
+    {{#with preparationWait}}
+      <section class="gco-grapple gco-wait" data-section="wait" aria-label="Wait plan">
+        <h3>{{#if ../waiting}}Next Wait draft{{else}}Wait plan{{/if}} · {{mode}}</h3>
+        <div class="gco-fields">
+          <label>Trigger<select name="wait.trigger" {{#unless ../editing}}disabled{{/unless}}>{{#each triggers}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+          <label>Condition<input name="wait.note" type="text" maxlength="160" value="{{input.note}}" placeholder="Optional table ruling" {{#unless ../editing}}disabled{{/unless}}></label>
+          <label>Response<select name="wait.response" {{#unless ../editing}}disabled{{/unless}}>{{#each responses}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+          {{#if isAttack}}
+            <label>Attack<select name="wait.attackId" {{#unless ../editing}}disabled{{/unless}}><option value="">Choose attack</option>{{#each attacks}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label>Hit location<select name="wait.location" {{#unless ../editing}}disabled{{/unless}}>{{#each locations}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label>Modifier<input type="number" step="1" name="wait.modifier" value="{{input.modifier}}" {{#unless ../editing}}disabled{{/unless}}></label>
+          {{/if}}
+        </div>
+        {{#if reason}}<p class="gco-missing">{{reason}}</p>{{/if}}
+        <small>Confirmation shares the trigger, condition, target ID and response type. The table checks the condition. GCO never rolls automatically.</small>
+      </section>
+    {{/with}}
 
     {{#if movementSection}}
     <section data-section="move" tabindex="-1" class="gco-queue" aria-label="Queued movement">
