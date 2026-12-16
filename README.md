@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.29
+## First turn in dev.30
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -253,6 +253,18 @@ Confirm **Concentrate** each turn with the same spell and target. The casting pr
 4. Click a reference to open a PDF configured in the Game Aid and accessible to your user. The book and page stay visible when the PDF is unavailable. The spell’s recorded sheet page reference is also shown when present. GRL is optional.
 
 GRL 0.5.13 registers a `rulesSearch` sidebar tab and has no public search API. The planner reads the installed index for exact references, pre-fills GRL’s search field for broader queries, and uses the same Game Aid PDF command that GRL uses. [GRL source](https://github.com/StefanLeng/GURPSRulesLookup)
+
+## GM combat dashboard
+
+Open **GCO · Combat dashboard** in the active Combat Tracker header or under **Token Controls**. This separate GM window follows the active encounter. It can stay open alongside the turn planner.
+
+- **Basic** lists combatants in initiative order with HP, FP, maneuver, posture, conditions and readiness. **Needs attention** filters to combatants with pending checks, reactions, shared requests or spell upkeep. The number counts combatants, so a defense request can highlight both participants. **Unready** means the player has not marked Ready. It says nothing about their draft.
+- **Select** controls the token on the current scene. **Sheet** opens its actor. **Planner** controls the token and opens your own plan for it. **Review** jumps to the applicable injury or concentration controls. For tokens on another scene, only available actor and encounter data are shown.
+- **Advanced** shows active effects and available modifier details, maneuver progress, spell timers, grapples, pins, locks and control points. The GM can update readiness and physical stun, approve or reset a Wait, rule on a defense or contest, and adjust holds. Contest **Source** means the combatant whose row contains the controls. Use **Clear ruling** to return to the recorded rolls. These controls change the encounter or actor for everyone.
+
+The dashboard uses shared records and the current GM's own spell timers. Players can optionally choose **Advanced → Active spells → Share timer** on an individual spell. This puts its due round and whether upkeep is possible into a combatant flag visible to the encounter. The timer omits the spell name, target and cost. Maintenance renews it, and **Stop sharing timer**, **Dismiss** or **Clear** removes it. Unshared timers, drafts, planned targets and private action queues stay in the originating browser.
+
+For a multiplayer check, open the dashboard as GM and verify that a player has no launcher. Have the player toggle Ready, request a defense, and share a spell timer. Check the attention filter, resolve the defense, and confirm that stopping timer sharing removes the GM entry. Switch encounters and confirm the roster follows the active one.
 
 ## Combat readiness
 

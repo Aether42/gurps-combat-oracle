@@ -39,14 +39,41 @@ export function readCasting(data) {
 }
 
 // Durations tick at the caster's initiative, including when viewing another turn.
-export function activeSpells({ combat, combatant, draft }) {
+function timers(combat, combatant, items) {
   const clock = combat.round - (combat.turns.indexOf(combatant) > combat.turn ? 1 : 0);
-  return draft.casting.active.map(item => {
+  return items.map(item => {
     const left = item.due - clock;
     const expired = left < 0 || (left === 0 && item.maintain === null);
     return { ...item, left, expired, dueNow: !expired && !left,
       status: expired ? "Expired" : !left ? "Maintenance due" : `${left} turn${left === 1 ? "" : "s"} left` };
   });
+}
+
+export function activeSpells({ combat, combatant, draft }) {
+  return timers(combat, combatant, draft.casting.active);
+}
+
+// Combatant flags are visible to the encounter. Never copy the spell, target,
+// cost or draft here. Only an explicit per-timer opt-in creates a flag.
+const timerPrefix = "spellTimer_";
+const timerFlag = id => /^[a-zA-Z0-9_-]+$/.test(id) && timerPrefix + id;
+export function sharedTimers(combat, doc) {
+  const entries = Object.entries(doc.flags?.["gurps-combat-oracle"] ?? {}).flatMap(([key, item]) =>
+    key.startsWith(timerPrefix) && whole(item?.due) ? [{ id: key.slice(timerPrefix.length), due: item.due, maintain: item.upkeep ? true : null }] : []);
+  return timers(combat, doc, entries);
+}
+
+export function timerShared(doc, item) {
+  return Boolean(timerFlag(item.id) && whole(doc.getFlag("gurps-combat-oracle", timerFlag(item.id))?.due));
+}
+
+export async function shareTimer(doc, item, enabled) {
+  const key = timerFlag(item.id);
+  if (!doc.isOwner || !key || !whole(item.due)) return false;
+  if (enabled) await doc.setFlag("gurps-combat-oracle", key, { due: item.due, upkeep: item.maintain != null });
+  else await doc.unsetFlag("gurps-combat-oracle", key);
+  const saved = doc.getFlag("gurps-combat-oracle", key);
+  return enabled ? saved?.due === item.due && saved.upkeep === (item.maintain != null) : !saved;
 }
 
 export function spellCost(actor, label, amount) {

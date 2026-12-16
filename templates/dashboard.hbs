@@ -1,0 +1,54 @@
+{{#*inline "gmCommand"}}
+  <button type="button" data-action="command" data-id="{{doc}}" data-combat="{{combat}}" data-code="{{code}}">{{label}}</button>
+{{/inline}}
+<section class="gco-dashboard" aria-label="Combat dashboard">
+  {{#if empty}}
+    <p>Activate a combat encounter to see its roster.</p>
+  {{else}}
+    <header>
+      <div><strong>Round {{round}}</strong><span>{{#if activeName}}{{activeName}} acting{{else}}Waiting for initiative{{/if}}</span></div>
+      <div class="gco-gm-mode" role="group" aria-label="Dashboard view">
+        <button type="button" data-action="view" data-view="basic" aria-pressed="{{#if advanced}}false{{else}}true{{/if}}">Basic</button>
+        <button type="button" data-action="view" data-view="advanced" aria-pressed="{{#if advanced}}true{{else}}false{{/if}}">Advanced</button>
+      </div>
+    </header>
+    <div class="gco-gm-filter">
+      <span>{{total}} combatants</span>
+      <button type="button" data-action="view" data-view="attention" aria-pressed="{{#if attention}}true{{else}}false{{/if}}">{{#if attention}}Show all{{else}}Needs attention · {{pending}}{{/if}}</button>
+    </div>
+    <ol class="gco-roster" aria-label="Initiative order">
+      {{#each rows}}
+        <li {{#if active}}aria-current="step"{{/if}}>
+          <div class="gco-gm-row">
+            <b class="gco-initiative" title="Initiative">{{initiative}}</b>
+            <div class="gco-gm-actor">
+              <strong>{{name}}</strong>
+              <span {{#if ready}}class="is-ready"{{/if}}>{{status}}{{#if hidden}} · Hidden{{/if}}</span>
+              <small>{{maneuver}} · {{posture}}{{#if conditions}} · {{conditions}}{{/if}}</small>
+            </div>
+            <div class="gco-vitals"><span>HP <b>{{hp}}</b></span><span>FP <b>{{fp}}</b></span></div>
+            <div class="gco-gm-buttons" role="group" aria-label="{{name}} shortcuts">
+              {{#each nav}}{{> gmCommand doc=../id combat=../../combatId}}{{/each}}
+            </div>
+          </div>
+          {{#if unavailable}}<small class="gco-gm-note">Token unavailable on this scene. Some information is unavailable.</small>{{/if}}
+          {{#if alerts}}<div class="gco-alerts">{{#each alerts}}<span>{{this}}</span>{{/each}}</div>{{/if}}
+          {{#if details}}
+            <div class="gco-gm-details">
+              {{#each details}}
+                <div>
+                  <span><b>{{label}}</b>{{#if value}} · {{value}}{{/if}}</span>
+                  {{#if controls}}<div class="gco-gm-buttons" role="group" aria-label="{{../name}} · {{label}}">
+                    {{#each controls}}{{> gmCommand doc=../../id combat=../../../combatId}}{{/each}}
+                  </div>{{/if}}
+                </div>
+              {{/each}}
+            </div>
+          {{/if}}
+        </li>
+      {{else}}
+        <li>{{#if attention}}No combatants need attention.{{else}}Add combatants to this encounter.{{/if}}</li>
+      {{/each}}
+    </ol>
+  {{/if}}
+</section>

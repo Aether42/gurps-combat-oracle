@@ -1,7 +1,8 @@
 import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
-import { activeSpells, castingPlan, readCasting, spellCost, spellKey } from "./spellcasting.mjs";
+import { activeSpells, castingPlan, readCasting, spellCost, spellKey, shareTimer, timerShared } from "./spellcasting.mjs";
+import { installDashboard } from "./dashboard.mjs";
 import { WAIT_MODES, TRIGGERS, RESPONSES, waitInputs, waitMode, currentWait, armWait, reactionModel,
   waitControls, transition, detectWait, notifyWait } from "./wait.mjs";
 import { RESOURCE_MODES, ammoFor, expenditure, inventory, resourceKey, settle, totals, undoExpenditure } from "./resources.mjs";
@@ -56,6 +57,9 @@ let sceneYardFactor;
 let tokenForActor;
 let getSizeModifier;
 let planner;
+let dashboard;
+const drafts = new Drafts();
+const draftKey = (combat, combatant) => [MODULE_ID, game.world.id, game.user.id, combat.id, combatant.id].join(":");
 let nativeTokenActions;
 
 function sceneMeasure() {
@@ -481,7 +485,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     body: { template: `modules/${MODULE_ID}/templates/planner.hbs`, scrollable: [".gco-body", ".gco-targets"] }
   };
 
-  #drafts = new Drafts();
+  #drafts = drafts;
   #advanced = false;
   #expandedPlan = null;
   #reviewTurn = null;
@@ -530,6 +534,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       () => this.#editableTarget(), id => this.#chooseTarget(id));
   }
 
+  showCombatant(token, section) {
+    this.#lastControlledId = token.id;
+    this.#focusSection = section;
+    return this.render({ force: true, focus: true });
+  }
+
   refresh(token, controlled) {
     if (controlled) this.#lastControlledId = token.id;
     if (!this.rendered || this.#refreshPending) return;
@@ -556,7 +566,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!selection) return { emptyMessage: entries.length
       ? "Select a combat token you control." : "Add a token you control to this encounter." };
     const { combatant, token } = selection;
-    const key = [MODULE_ID, game.world.id, game.user.id, combat.id, combatant.id].join(":");
+    const key = draftKey(combat, combatant);
     const draft = this.#drafts.get(key);
     const turn = `${key}:${combat.round}:${combat.turn}`;
     const grid = canvas.grid;
@@ -812,7 +822,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       ? { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id), targetPicker } : null;
     const ongoing = facts.ongoing.map(item => {
       const plan = spellCost(token.actor, item.label, item.maintain);
-      return { ...item, trackable: item.maintain != null, warning: item.dueNow && plan.warning,
+      return { ...item, shared: timerShared(combatant, item), canShare: this.#advanced && combatant.isOwner && !item.expired,
+        trackable: item.maintain != null, warning: item.dueNow && plan.warning,
         canPay: this.#canAct(model) && item.dueNow && !resourceReason(plan) };
     });
     if (spell && this.#spellsOpen) {
@@ -2327,6 +2338,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         duration: cast.duration, due: cast.round + cast.duration, maintain: cast.maintain }];
     }
     this.#drafts.update(key, { casting });
+    dashboard?.refresh();
     if (hidden || success !== true || cast.cost == null) {
       ui.notifications.warn("Spell rolled. Resolve this outcome and any FP cost at the table.");
     } else if (!result?.isCritSuccess) await this.#recordCosts(model, cast.plan, mode);
@@ -2340,8 +2352,23 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const item = activeSpells(model).find(row => row.id === id);
     if (!item) return;
     const { casting } = draft;
-    if (operation === "dismiss") {
-      return this.#update({ casting: { ...casting, active: casting.active.filter(row => row.id !== id) } });
+    const shared = timerShared(model.combatant, item);
+    if (["dismiss", "share", "unshare"].includes(operation)) {
+      if (operation !== "dismiss" && (!this.#advanced || item.expired || shared === (operation === "share"))) return;
+      this.#busy = "Updating spell timer…";
+      try {
+        if (shared || operation === "share") {
+          if (!await shareTimer(model.combatant, item, operation === "share")) throw new Error("Timer update rejected");
+        }
+        if (operation === "dismiss") this.#drafts.update(key, { casting: { ...casting, active: casting.active.filter(row => row.id !== id) } });
+      } catch {
+        ui.notifications.warn("Could not update the shared timer. Check combatant ownership and retry.");
+      } finally {
+        this.#busy = null;
+        dashboard?.refresh();
+        void this.render();
+      }
+      return;
     }
     if (operation !== "maintain" || !item.dueNow || !this.#canAct(model)) return;
     const plan = spellCost(token.actor, `Maintain ${item.label}`, item.maintain);
@@ -2352,6 +2379,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!await this.#recordCosts(model, plan, resourceMode())) return;
       const active = casting.active.map(row => row.id === id ? { ...row, due: row.due + row.duration } : row);
       this.#drafts.update(key, { casting: { ...casting, active } });
+      dashboard?.refresh();
+      if (shared && !await shareTimer(model.combatant, active.find(row => row.id === id), true).catch(() => false)) {
+        ui.notifications.warn("Spell maintained locally. The shared timer could not be updated.");
+      }
     } finally {
       this.#busy = null;
       void this.render();
@@ -2703,6 +2734,10 @@ Hooks.once("init", () => {
     hint: "After confirmation, play queued movement and start planned checks or a direct attack. Damage and End turn stay manual."
   });
   if (game.system.id !== "gurps") return;
+  dashboard = installDashboard((token, section) => {
+    planner ??= new TurnPlanner();
+    return planner.showCombatant(token, section);
+  }, (combat, combatant) => activeSpells({ combat, combatant, draft: drafts.get(draftKey(combat, combatant)) }));
   game.settings.register(MODULE_ID, "injuryMode", {
     name: "Injury assistance", scope: "world", config: true, restricted: true, type: String,
     choices: INJURY_MODES, default: "assisted", onChange: () => planner?.refresh(),
@@ -2755,6 +2790,10 @@ Hooks.once("init", () => {
   });
   Hooks.on("getSceneControlButtons", controls => {
     if (!controls.tokens?.tools) return;
+    if (game.user.isGM) controls.tokens.tools.gcoDashboard = {
+      name: "gcoDashboard", title: "GCO · Combat dashboard", icon: "fa-solid fa-list-check", order: 91,
+      button: true, onChange: dashboard.open
+    };
     controls.tokens.tools[MODULE_ID] = {
       name: MODULE_ID, title: "GURPS Combat Oracle", icon: PLANNER_ICON, order: 90, button: true,
       onChange: openPlanner
@@ -2765,7 +2804,12 @@ Hooks.once("init", () => {
   Hooks.on("refreshToken", (token, flags) => planner?.refreshTargetHighlight(token, flags));
   Hooks.on("renderCombatTracker", renderTrackerReadiness);
   Hooks.on("canvasTearDown", () => planner?.clearCanvas());
-  Hooks.on("updateUser", user => { if (user.id === game.user.id) planner?.refresh(); });
+  Hooks.on("updateUser", user => {
+    if (user.id === game.user.id) {
+      planner?.refresh();
+      dashboard.refresh();
+    }
+  });
   for (const hook of ["canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",
     "deleteCombatant", "createToken", "updateToken", "deleteToken", "updateActor", "createItem", "updateItem",
@@ -2773,6 +2817,8 @@ Hooks.once("init", () => {
     "createWall", "deleteWall", "createRegion", "updateRegion", "deleteRegion", "createRegionBehavior",
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, (...args) => {
+      if (hook === "renderCombatTracker") dashboard.tracker(...args);
+      if (!["sightRefresh", "visibilityRefresh", "updateWall", "createWall", "deleteWall"].includes(hook)) dashboard.refresh();
       if (hook === "updateActor") notifyInjury(...args);
       if (hook === "updateCombatant") {
         notifyWait(...args);

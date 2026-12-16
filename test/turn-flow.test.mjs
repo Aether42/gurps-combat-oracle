@@ -1253,6 +1253,38 @@ test("an FP change during the native roll suppresses the second deduction", asyn
   assert.equal((await w.view()).ongoing.length, 1);
 });
 
+test("Advanced shares only an opted-in spell timer, renews it on payment and removes it on dismissal", async () => {
+  const w = await setupCaster("confirm");
+  const doc = w.combat.combatant;
+  const flags = {};
+  doc.getFlag = (_, key) => flags[key];
+  doc.setFlag = async (_, key, value) => { flags[key] = value; };
+  doc.unsetFlag = async (_, key) => { delete flags[key]; };
+  await w.confirm();
+  await w.cast();
+  const early = await w.view();
+  const key = "spellTimer_" + early.ongoing[0].id;
+  await w.manage(early, "share");
+  assert.deepEqual(flags, {});
+  w.action("toggleView", { dataset: { view: "advanced" } });
+  await w.manage(await w.view(), "share");
+  assert.deepEqual(flags, { [key]: { due: 3, upkeep: true } });
+  await w.manage(await w.view(), "unshare");
+  assert.deepEqual(flags, {});
+  await w.manage(await w.view(), "share");
+  w.combat.round += 2;
+  w.approve = false;
+  await w.manage(await w.view());
+  assert.equal(flags[key].due, 3);
+  w.approve = true;
+  await w.manage(await w.view());
+  assert.deepEqual(flags, { [key]: { due: 5, upkeep: true } });
+  w.action("toggleView", { dataset: { view: "basic" } });
+  await w.manage(await w.view(), "dismiss");
+  assert.deepEqual(flags, {});
+  assert.equal((await w.view()).ongoing.length, 0);
+});
+
 test("maintenance survives a maneuver change and charges only once on the due turn", async () => {
   const w = await setupCaster("confirm");
   await w.confirm();

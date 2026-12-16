@@ -397,6 +397,7 @@
             {{#if warning}}<small class="gco-missing">{{warning}}</small>{{/if}}
             <div class="gco-action-row">
               {{#if dueNow}}<button type="button" data-action="activeSpell" data-operation="maintain" data-turn="{{../turn}}" data-id="{{id}}" {{#unless canPay}}disabled{{/unless}}>Maintain</button>{{/if}}
+              {{#if canShare}}<button type="button" data-action="activeSpell" data-operation="{{#if shared}}unshare{{else}}share{{/if}}" data-turn="{{../turn}}" data-id="{{id}}" data-tooltip="Shares timing with the encounter. Spell name, target and FP cost stay private." {{#unless ../editing}}disabled{{/unless}}>{{#if shared}}Stop sharing timer{{else}}Share timer{{/if}}</button>{{/if}}
               <button type="button" class="gco-link" data-action="activeSpell" data-operation="dismiss" data-turn="{{../turn}}" data-id="{{id}}" {{#unless ../editing}}disabled{{/unless}}>{{#if expired}}Clear{{else}}Dismiss{{/if}}</button>
             </div>
           </div>

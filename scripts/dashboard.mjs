@@ -1,0 +1,247 @@
+import { MODULE_ID } from "./state.mjs";
+import { maneuverLabel } from "./gurps.mjs";
+import { effectRows } from "./turn-checklist.mjs";
+import { maneuverProgress } from "./maneuver-effects.mjs";
+import { injuryView } from "./injury.mjs";
+import { waitControls, transition } from "./wait.mjs";
+import { defenseView, respondDefense } from "./active-defense.mjs";
+import { contestRows, contestAction } from "./contests.mjs";
+import { grappleState, changeHold } from "./grapple-state.mjs";
+import { canSetReadiness, isReady, setReadiness } from "./readiness.mjs";
+import { sharedTimers } from "./spellcasting.mjs";
+
+function modelFor(combat, combatant, targets) {
+  const token = combatant.token?.object;
+  if (!token?.actor || !globalThis.canvas?.ready || token.document.parent !== canvas.scene) return null;
+  return { combat, combatant, token, targets };
+}
+
+function meter(resource) {
+  return Number.isFinite(resource?.value) ? [resource.value, resource.max].filter(Number.isFinite).join("/") : "—";
+}
+
+// Build commands from current documents. Only an exact match from a fresh row can run.
+function rowFor(combat, doc, targets, advanced, localTimers) {
+  const model = modelFor(combat, doc, targets);
+  const actor = model?.token.actor ?? doc.actor;
+  const { HP, FP, conditions } = actor?.system ?? {};
+  const active = combat.started && combat.combatant?.id === doc.id;
+  const ready = doc.hasPlayerOwner && isReady(doc);
+  const name = doc.name ?? actor?.name ?? "Unknown";
+  let defenderId;
+  const alerts = [], details = [];
+  function button(label, kind, operation, ...revision) {
+    const code = JSON.stringify([combat.id, combat.round, combat.turn, doc.id, kind, operation, ...revision]);
+    return { label, code, kind, operation, revision };
+  }
+  function detail(label, value, controls = []) {
+    if (advanced) details.push({ label, value, controls });
+  }
+  const timers = new Map(sharedTimers(combat, doc).map(timer => [timer.id, timer]));
+  for (const item of localTimers?.(combat, doc) ?? []) timers.set(item.id, item);
+  for (const timer of timers.values()) {
+    if (timer.expired) continue;
+    if (timer.dueNow) alerts.push("Spell upkeep due");
+    detail(timer.label || "Shared spell", timer.status);
+  }
+  if (model) {
+    const injury = injuryView(model, true);
+    if (injury) {
+      if (injury.hit || injury.check || injury.clearStun || injury.out) alerts.push(injury.title);
+      detail(injury.title, injury.hint, [button("Review", "planner", "injury")]);
+    }
+    const progress = maneuverProgress(combat, model.token, conditions?.maneuver);
+    if (progress.pending) {
+      alerts.push("Will−3 pending");
+      detail("Concentration", "Check pending", [button("Review", "planner", "concentration")]);
+    }
+    for (const row of progress.rows) detail(row.label, row.value);
+    const wait = waitControls(model);
+    if (wait) {
+      if (wait.approve || wait.execute || wait.state === "resolving") alerts.push(wait.status);
+      const controls = [];
+      if (wait.approve) controls.push(button("Approve", "wait", "approve", wait.id, wait.revision));
+      if (wait.reset) controls.push(button("Reset", "wait", "reset", wait.id, wait.revision));
+      detail("Wait", [wait.status, wait.triggerLabel, wait.targetName, wait.note].filter(Boolean).join(" · "), controls);
+    }
+    // Only the source needs to build the request. The defender's alert is added below.
+    const defense = active && defenseView(model);
+    if (defense) {
+      if (defense.pending) defenderId = defense.targetId;
+      if (defense.pending || defense.unavailable) alerts.push(defense.unavailable ? "Defense unavailable" : "Awaiting defense");
+      const rule = (label, op) => button(label, "defense", op, defense.id, defense.result, defense.ruling);
+      detail("Defense", defense.unavailable ? "Unavailable" : `${defense.name} · ${defense.status}`,
+        defense.unavailable ? [] : defense.ruling ? [rule("Clear ruling", "reset")] : [rule("Hit", "hit"), rule("Defended", "defended")]);
+    }
+    for (const contest of contestRows(model)) {
+      if (contest.canReply) alerts.push("Contest response");
+      if (contest.incoming) continue;
+      if (contest.unavailable || contest.result === "pending" || contest.repeat) alerts.push(contest.verdict || "Contest unavailable");
+      const rule = (label, op) => button(label, "contest", op, contest.id, contest.result, contest.override);
+      detail(contest.label || "Contest", contest.verdict || "Unavailable", contest.unavailable ? [] :
+        contest.override ? [rule("Clear ruling", "reset")] : [rule("Source wins", "first"), rule("Opponent wins", "second"), rule("Tie", "tie")]);
+    }
+    if (advanced) {
+      const technical = game.settings.get(MODULE_ID, "grapplingRuleset") === "technical";
+      for (const hold of grappleState(model, true).rows) {
+        const edit = (label, op) => button(label, "hold", op, hold.id, hold.revision);
+        const controls = hold.incoming ? [] : [edit(hold.pin ? "Unpin" : "Pin", "pin"), edit(hold.lock ? "Unlock" : "Lock", "lock")];
+        if (!hold.incoming && technical) {
+          if (hold.points) controls.push(edit("−1 CP", "subtract"));
+          controls.push(edit("+1 CP", "add"));
+        }
+        detail(hold.incoming ? "Held by" : "Holding", [hold.name, hold.pin && "Pinned", hold.lock && "Locked",
+          technical && `${hold.points} CP`].filter(Boolean).join(" · "), controls);
+      }
+    }
+  }
+  if (advanced && actor) {
+    for (const effect of effectRows(actor, combat)) detail(effect.name, effect.detail);
+    const controls = [];
+    if (canSetReadiness(doc)) controls.push(button(ready ? "Mark unready" : "Mark ready", "ready", ready ? "off" : "on"));
+    if (actor.isOwner && actor.toggleStatusEffect) {
+      const stunned = actor.statuses?.has("stun");
+      controls.push(button(stunned ? "Clear stun" : "Apply stun", "stun", stunned ? "off" : "on", actor.uuid));
+    }
+    if (controls.length) detail("GM controls", "", controls);
+  }
+  const nav = [];
+  if (model) nav.push(button("Select", "select", "token"));
+  if (actor) nav.push(button("Sheet", "sheet", "open"));
+  if (model?.token.isOwner && actor.isOwner) nav.push(button("Planner", "planner", "plan"));
+  const row = { id: doc.id, name, active, ready, defeated: doc.defeated, hidden: doc.hidden || doc.token?.hidden,
+    initiative: doc.initiative ?? "—", hp: meter(HP), fp: meter(FP), maneuver: maneuverLabel(conditions?.maneuver),
+    posture: conditions?.posture?.replaceAll?.("_", " ") || "—", conditions: [...(actor?.statuses ?? [])].filter(id => id !== "maneuver").join(" · "),
+    status: doc.defeated ? "Defeated" : active ? "Acting" : !doc.hasPlayerOwner ? "NPC" : ready ? "Ready" : "Unready",
+    defenderId, alerts, details, nav, unavailable: !model };
+  return { row, model, actor };
+}
+
+function targetsFor(combat) {
+  return combat.combatants.contents.flatMap(doc => {
+    const token = doc.token?.object;
+    return token ? [{ id: token.id, name: token.name ?? doc.name, token }] : [];
+  });
+}
+
+export function dashboardData(combat, advanced, attention, localTimers) {
+  if (!game.user.isGM || !combat?.active) return { empty: true };
+  const targets = targetsFor(combat);
+  const order = [...combat.turns];
+  for (const doc of combat.combatants.contents) if (!order.includes(doc)) order.push(doc);
+  const rows = order.map(doc => rowFor(combat, doc, targets, advanced, localTimers).row);
+  const source = combat.combatant;
+  const defense = source && rows.find(row => row.id === source.id);
+  if (defense?.defenderId) {
+    rows.find(row => row.id === defense.defenderId)?.alerts.push(`Defend against ${defense.name}`);
+  }
+  const pending = rows.filter(row => row.alerts.length);
+  return { combatId: combat.id, round: combat.round, activeName: combat.started && source?.name,
+    total: rows.length, pending: pending.length, advanced, attention, rows: attention ? pending : rows };
+}
+
+export async function dashboardAction(combat, data, advanced, openPlanner) {
+  if (!game.user.isGM || !combat?.active || game.combats.active !== combat || data.combat !== combat.id) return false;
+  const doc = combat.combatants.contents.find(item => item.id === data.id);
+  if (!doc) return false;
+  const { row, model, actor } = rowFor(combat, doc, targetsFor(combat), advanced);
+  const commands = [...row.nav, ...row.details.flatMap(detail => detail.controls)];
+  const command = commands.find(item => item.code === data.code);
+  if (!command) return false;
+  const { kind, operation, revision: [id, revision] } = command;
+  if (kind === "sheet") {
+    await actor.sheet.render(true);
+    return true;
+  }
+  if (kind === "planner" || kind === "select") {
+    model.token.control({ releaseOthers: true });
+    if (!model.token.controlled) return false;
+    if (kind === "planner") await openPlanner(model.token, operation);
+    return true;
+  }
+  if (kind === "ready") return setReadiness(doc, operation === "on");
+  if (kind === "stun") {
+    await actor.toggleStatusEffect("stun", { active: operation === "on" });
+    return actor.statuses.has("stun") === (operation === "on");
+  }
+  if (kind === "wait") return transition(combat, doc, { id, revision }, operation);
+  if (kind === "defense") return respondDefense(() => model, { id, operation });
+  if (kind === "contest") return contestAction(() => model, { id, operation });
+  if (kind === "hold") return changeHold(model, game.user, game.settings.get(MODULE_ID, "grapplingRuleset") === "technical",
+    { id, revision, operation });
+  return false;
+}
+
+export function installDashboard(openPlanner, localTimers) {
+  const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+  class CombatDashboard extends HandlebarsApplicationMixin(ApplicationV2) {
+    static DEFAULT_OPTIONS = {
+      id: MODULE_ID + "-dashboard", classes: ["gco-window", "gco-gm"],
+      window: { title: "GCO · Combat dashboard", icon: "fa-solid fa-list-check", resizable: true },
+      position: { width: 700, height: 570 },
+      actions: { view: CombatDashboard.#view, command: CombatDashboard.#command }
+    };
+    static PARTS = {
+      body: { template: `modules/${MODULE_ID}/templates/dashboard.hbs`, scrollable: [".gco-roster"] }
+    };
+    #advanced = false;
+    #attention = false;
+    #busy = false;
+
+    async _prepareContext() {
+      return dashboardData(game.combats.active, this.#advanced, this.#attention, localTimers);
+    }
+
+    static #view(_event, button) {
+      if (!game.user.isGM) return;
+      if (button.dataset.view === "attention") this.#attention = !this.#attention;
+      else this.#advanced = button.dataset.view === "advanced";
+      void this.render();
+    }
+
+    static async #command(_event, button) {
+      if (this.#busy || !game.user.isGM) return;
+      this.#busy = true;
+      try {
+        if (!await dashboardAction(game.combats.active, button.dataset, this.#advanced, openPlanner)) {
+          ui.notifications.warn("Combat changed or the action is unavailable. Review the refreshed dashboard.");
+        }
+      } catch (error) {
+        console.warn("GURPS Combat Oracle | Dashboard action", error);
+        ui.notifications.warn("Could not finish the action. Check the combatant before retrying.");
+      } finally {
+        this.#busy = false;
+        if (this.rendered) void this.render();
+      }
+    }
+  }
+  let app, scheduled = false;
+  function open() {
+    if (!game.user.isGM) return;
+    app ??= new CombatDashboard();
+    return app.render({ force: true, focus: true });
+  }
+  function refresh() {
+    if (!app?.rendered || scheduled) return;
+    if (!game.user.isGM) return void app.close();
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      if (app.rendered) void app.render();
+    });
+  }
+  function tracker(tracker, element) {
+    const header = element.querySelector?.(".combat-tracker-header");
+    if (!header) return;
+    const existing = header.querySelector(".gco-dashboard-open");
+    if (!game.user.isGM || !tracker.viewed?.active) return existing?.remove();
+    if (existing) return;
+    const button = header.ownerDocument.createElement("button");
+    button.type = "button";
+    button.className = "gco-dashboard-open";
+    button.textContent = "GCO · Combat dashboard";
+    button.addEventListener("click", open);
+    header.append(button);
+  }
+  return { open, refresh, tracker };
+}
