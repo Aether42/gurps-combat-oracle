@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.31
+## First turn in dev.32
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -55,7 +55,7 @@ The checklist uses GCO records and the Game Aid effects available on your actor.
 1. With **Request defense on success**, wait for **Hit**. A successful defense suppresses the damage prompt. The GM can correct a ruling before damage is rolled. Without a request, resolve defense at the table. Choose **Defended** if the defense succeeds.
 2. Check the original attack, target, hit location and damage. Choose **Roll damage** to send the roll to the Game Aid or **Skip damage** to keep the hit and handle damage separately. Canceling the dialog keeps the review open. Check chat before retrying. If the target or sheet entry becomes unavailable, resolve manually and skip.
 3. The Game Aid handles damage cards and injury application. For supported formulas GCO includes the displayed damage adjustment once. Check the modifier bucket for duplicates. A location specified by the sheet formula takes precedence. Handle complex formulas, half damage, critical effects and multiple hits at the table. Blind results are for the GM to resolve.
-4. Choose **Next** or **Resume** for remaining steps. **Defended** follows the failure branch. Rolling or skipping damage follows the success branch. Damage never repeats the attack or its resource deductions. The review stays local to the current turn and browser session.
+4. Choose **Next** or **Resume** for remaining steps. **Defended** follows the failure branch. Rolling or skipping damage follows the success branch. Damage never repeats the attack or its resource deductions. The review can survive a same-tab refresh during this turn. If the target or sheet changed, resolve it manually.
 
 ### Injury assistance
 
@@ -94,7 +94,15 @@ In **Advanced**, leave **Action queue** empty for the usual single action. To pl
 - Each step can run **Always**, **After success**, **After failure**, or **Pause before**. Conditions use the preceding step’s roll or contest outcome. A successful attack check can still be defended. A tie or skipped step satisfies neither success nor failure.
 - **Execute automatically** plays queued movement once and checks each step against the current target, sheet and position. Enabled bow preparation runs before each applicable roll. **Pause queue** stops after the current dialog. **Next** advances a single check or step. **Resume** continues until a pause, interruption or the end. After a canceled attack, choose **Retry**, **Skip step** or **Cancel remaining**. With guided damage off, use **Roll damage** on the matching successful row after resolving defense.
 - For **All-Out Attack (Feint)**, choose a skill and shared contest, add the Feint first, then add the follow-up attack. For **Attack**, you can mix grappling checks and direct attacks. A shared check stops for **Roll & request**. Review both rolls, apply any agreed changes, and choose **Next** or **Resume** before closing the contest. A repeat remains linked. Closing or replacing the contest early leaves the step unresolved. Skipping it does not close the shared request.
-- Draft steps are private and survive browser reloads. Changing maneuvers sets the queue aside until you switch back or clear it. Confirmation consumes the draft queue. Execution progress stays in the planner for this turn and browser session. Reloading during execution clears progress. Check the Game Aid roll history before recreating remaining steps.
+- Draft steps are private and survive browser reloads. Changing maneuvers sets the queue aside until you switch back or clear it. Confirmation consumes the draft queue.
+
+### Reconnecting during a turn
+
+Reopen the planner in the same tab and select the same combatant. With session storage available, GCO restores the confirmed maneuver, completed queue steps and any pending damage review for the current turn. The queue stays paused. Check chat, position and resource balances after an interruption. Choose **Retry** if the roll never happened, **Skip step** if the table already resolved it, or **Cancel remaining**. Use **Resume** to run the remaining steps.
+
+The GM and other owners share a short reservation while a planner action runs. If another owner is acting, let them finish and check chat before trying again. A reservation left by a disconnected client expires after two minutes. This reduces overlapping actions but cannot guarantee a single roll across network interruptions. Keep one client in charge of each combatant.
+
+Rewinding initiative starts a fresh turn and clears earlier Wait prompts from view. Re-arm any Wait the table wants to keep. Old defense requests and confirmed queues cannot resume on the revisited turn. Moving initiative back does not undo sheet changes or chat rolls.
 
 ### Wait and reactive actions
 
@@ -296,6 +304,16 @@ Record where the player hesitates, asks for help or expects a different result. 
 ## Navigation checks
 
 Use the attack example below. Try **Target**, select the Guard, then choose **Use suggested path**. Verify that the token stays put and **Clear path** restores the suggestion. Check the option and comparison shortcuts from Basic, then use **?** to find the difference between Ready and Review plan. Switch to Concentrate and verify that the spell panel appears and attack controls disappear.
+
+## Three-session multiplayer check
+
+Use a test encounter with a GM dashboard and two players in separate browser profiles. Give each player ownership of one visible combatant. Put A first in initiative.
+
+1. Have A confirm a two-step queue with a defense request against B. Check that B sees the request and the GM sees the pending alert.
+2. Refresh both player tabs. Reopen the planners and answer as B. Verify that A sees the result, the alert clears and chat contains only the original attack. Resume as A and check the resource balance.
+3. Repeat with a shared contest. Refresh while waiting, answer once and verify that the queue follows the recorded result.
+4. Arm a Wait, advance normally and check that it survives until the waiting actor's next turn. Repeat, then rewind initiative. Check that old prompts and GM controls cannot apply to the revisited turn.
+5. Try simultaneous actions as the GM and one owner. Check chat, conditions and balances for duplicates. Hide a target or revoke ownership while a prompt is open and check that stale controls cannot execute.
 
 ## Two-combatant QA walkthrough
 

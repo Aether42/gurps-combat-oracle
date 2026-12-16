@@ -1,3 +1,4 @@
+import { epoch, online } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { ROLL_CHECK } from "./maneuver-effects.mjs";
 import { performAttack } from "./attack-modifiers.mjs";
@@ -98,7 +99,7 @@ export function injuryView({ combat, combatant, token }, advanced = false) {
     Object.assign(view, { title: stunned ? "Physically stunned" : "At or below 0 HP",
       hint: stunned ? "Check recovery at the end of your next turn." : "Check consciousness on your turn." });
   } else return;
-  view.key = [turn, combat.turn, id, view.title, hp.value, hp.max, setting, advanced, shockRound, view.shockStatus, stunned, prone, out].join("|");
+  view.key = [turn, epoch(combat), combat.turn, id, view.title, hp.value, hp.max, setting, advanced, shockRound, view.shockStatus, stunned, prone, out].join("|");
   view.canCheck = view.check || (advanced && hit && !hit.failed && !hit.resolved && !out);
   view.rollLabel = advanced ? "Roll adjusted HT" : "Roll HT" + (view.penalty || "");
   view.danger = hp.value <= -hp.max;
@@ -113,10 +114,11 @@ export async function resolveInjury(model, operation, modifier, event, TokenActi
   const { token, combat } = model;
   const actor = token.actor;
   const { round, turn: turnIndex } = combat;
+  const stamp = epoch(combat);
   const view = fresh();
   if (!view) return;
   const { turn, hit, id, advanced, check, automatic } = view;
-  const stillActive = () => game.combats.active === combat && combat.started && combat.active && combat.round === round
+  const stillActive = () => online() && stamp === epoch(combat) && game.combats.active === combat && combat.started && combat.active && combat.round === round
     && combat.turn === turnIndex && token.isOwner && actor.isOwner && (!game.paused || game.user.isGM);
   const write = changes => actor.update(Object.fromEntries(Object.entries(changes).map(([key, value]) => [path + "." + key, value])));
   const finish = (changes = {}) => write({ ...changes, ["hits.-=" + id]: null });

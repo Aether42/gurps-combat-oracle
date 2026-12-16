@@ -1,3 +1,4 @@
+import { branch, turnStamp } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { readAttackChoices } from "./gurps.mjs";
 
@@ -31,7 +32,7 @@ export function savedReaction(value) {
 // An unused Wait spans the round boundary until the waiting actor's next initiative.
 export function currentWait(combat, doc) {
   const row = read(doc);
-  if (!row?.id || !combat.active || !combat.started || !Object.hasOwn(labels, row.state)) return null;
+  if (!row?.id || (row.branch ?? "") !== branch(combat) || !combat.active || !combat.started || !Object.hasOwn(labels, row.state)) return null;
   const index = combat.turns.indexOf(doc);
   if (index < 0 || combat.round - Number(index > combat.turn) !== row.round) return null;
   return row;
@@ -40,8 +41,8 @@ export function currentWait(combat, doc) {
 export async function armWait(model, inputs, attack, ammo) {
   const { combat, combatant, target } = model;
   if (combat.combatant !== combatant || !combat.started || !combat.active || currentWait(combat, combatant)
-    || model.turn !== `${model.key}:${combat.round}:${combat.turn}`) return null;
-  const row = { id: id(), revision: id(), round: combat.round, user: game.user.id, state: "armed",
+    || model.turn !== turnStamp(combat, model.key)) return null;
+  const row = { id: id(), revision: id(), branch: branch(combat), round: combat.round, user: game.user.id, state: "armed",
     trigger: inputs.trigger, response: inputs.response, note: inputs.note, targetId: target?.id ?? "" };
   await combatant.setFlag(MODULE_ID, FLAG, row);
   if (currentWait(combat, combatant)?.id !== row.id) return null;

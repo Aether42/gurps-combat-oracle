@@ -73,7 +73,7 @@
   </section>
 {{/inline}}
 
-<section class="gco-planner {{#if advanced}}gco-advanced{{else}}gco-basic{{/if}}">
+<section data-gco-turn="{{turn}}" class="gco-planner {{#if advanced}}gco-advanced{{else}}gco-basic{{/if}}">
   {{#if emptyMessage}}
     <p class="gco-empty">{{emptyMessage}}</p>
   {{else}}

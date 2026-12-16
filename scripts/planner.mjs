@@ -1,3 +1,4 @@
+import { checkpoint, online, recover, reserve, stampTurn, turnStamp } from "./turn-sync.mjs";
 import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
@@ -438,20 +439,20 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       toggleView: TurnPlanner.#toggleView,
       moreOptions: TurnPlanner.#moreOptions,
       savedPlan: TurnPlanner.#savedPlan,
-      injury: TurnPlanner.#injury,
+      injury: TurnPlanner.#guard(TurnPlanner.#injury),
       jump: TurnPlanner.#jump,
       suggest: TurnPlanner.#queueSuggestion,
-      prepRoll: TurnPlanner.#rollPreparation,
+      prepRoll: TurnPlanner.#guard(TurnPlanner.#rollPreparation),
       prepOverride: TurnPlanner.#overridePreparation,
-      grappleRoll: TurnPlanner.#grappleRoll,
-      contest: TurnPlanner.#contest,
-      defend: TurnPlanner.#defend,
+      grappleRoll: TurnPlanner.#guard(TurnPlanner.#grappleRoll),
+      contest: TurnPlanner.#guard(TurnPlanner.#contest),
+      defend: TurnPlanner.#guard(TurnPlanner.#defend),
       queueEdit: TurnPlanner.#queueEdit,
-      queueRun: TurnPlanner.#queueRun,
-      undoResources: TurnPlanner.#undoResources,
-      activeSpell: TurnPlanner.#activeSpell,
-      waitAction: TurnPlanner.#waitAction,
-      hold: TurnPlanner.#hold,
+      queueRun: TurnPlanner.#guard(TurnPlanner.#queueRun),
+      undoResources: TurnPlanner.#guard(TurnPlanner.#undoResources),
+      activeSpell: TurnPlanner.#guard(TurnPlanner.#activeSpell),
+      waitAction: TurnPlanner.#guard(TurnPlanner.#waitAction),
+      hold: TurnPlanner.#guard(TurnPlanner.#hold),
       planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
       toggleSpells: TurnPlanner.#toggleSpells,
@@ -467,18 +468,18 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       clearPin: TurnPlanner.#clearPin,
       use: TurnPlanner.#requestConfirmation,
       cancel: TurnPlanner.#cancelConfirmation,
-      confirm: TurnPlanner.#confirm,
+      confirm: TurnPlanner.#guard(TurnPlanner.#confirm),
       plot: TurnPlanner.#togglePlot,
       undo: TurnPlanner.#undoWaypoint,
       clear: TurnPlanner.#clearRoute,
-      move: TurnPlanner.#playMove,
+      move: TurnPlanner.#guard(TurnPlanner.#playMove),
       restore: TurnPlanner.#restore,
-      roll: TurnPlanner.#rollWeapon,
-      damage: TurnPlanner.#rollWeapon,
-      resolveDamage: TurnPlanner.#resolveDamage,
-      maneuverAction: TurnPlanner.#runManeuverAction,
-      concentrationCheck: TurnPlanner.#concentrationCheck,
-      endTurn: TurnPlanner.#endTurn,
+      roll: TurnPlanner.#guard(TurnPlanner.#rollWeapon),
+      damage: TurnPlanner.#guard(TurnPlanner.#rollWeapon),
+      resolveDamage: TurnPlanner.#guard(TurnPlanner.#resolveDamage),
+      maneuverAction: TurnPlanner.#guard(TurnPlanner.#runManeuverAction),
+      concentrationCheck: TurnPlanner.#guard(TurnPlanner.#concentrationCheck),
+      endTurn: TurnPlanner.#guard(TurnPlanner.#endTurn),
       turnReview: TurnPlanner.#turnReview
     }
   };
@@ -510,6 +511,51 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #automatic = true;
   #applied = new Map();
   #runs = new Map();
+  #loaded = new Map();
+  #reserving = false;
+  #connection = 0;
+
+  connectionChanged() {
+    this.#connection++;
+    this.#confirmation = null;
+    for (const run of this.#runs.values()) if (run.running) run.pause = true;
+    this.#stopPlot();
+    this.refresh();
+  }
+
+  #checkpoint(model, interrupted = false) {
+    const { key } = model;
+    if (key) checkpoint(model, this.#applied.get(key), this.#runs.get(key), this.#hits.get(key),
+      this.#movement.get(key), interrupted);
+  }
+
+  static #guard(action) {
+    return async function(event, button) {
+      if (button?.dataset?.operation === "pause") return action.call(this, event, button);
+      const model = this.#selection();
+      const rendered = button?.closest?.("[data-gco-turn]")?.dataset?.gcoTurn;
+      if (!model.key || this.#busy || this.#reserving || model.key !== this.#renderedKey
+        || (rendered && rendered !== model.turn)) return;
+      const connection = this.#connection;
+      this.#reserving = true;
+      try {
+        return await reserve(model, () => {
+          const live = this.#selection();
+          return connection === this.#connection && live.turn === model.turn && live.token === model.token
+            && live.target?.token === model.target?.token;
+        }, async () => {
+          this.#checkpoint(model, true);
+          try {
+            return await action.call(this, event, button);
+          } finally {
+            this.#checkpoint(model);
+          }
+        });
+      } finally {
+        this.#reserving = false;
+      }
+    };
+  }
   #hits = new Map();
   #defenseEdits = new Map();
   #receipts = new Map();
@@ -559,6 +605,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   #selection() {
+    if (!online()) return { emptyMessage: "Disconnected. Reconnect to review the current turn." };
     const combat = game.combats?.active;
     if (!globalThis.canvas?.ready || !combat) return { emptyMessage: "Open a scene with an active combat encounter." };
     const entries = combat.combatants.contents.flatMap(combatant => {
@@ -572,7 +619,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { combatant, token } = selection;
     const key = draftKey(combat, combatant);
     const draft = this.#drafts.get(key);
-    const turn = `${key}:${combat.round}:${combat.turn}`;
+    const turn = turnStamp(combat, key);
     const grid = canvas.grid;
     const { units, factor } = sceneMeasure();
     const pickSpellTarget = draft.maneuver === CONCENTRATE;
@@ -581,7 +628,19 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       { includeSelf: pickSpellTarget });
     const targetId = pickSpellTarget ? draft.spellTargetId : draft.targetId;
     const target = targets.find(candidate => candidate.id === targetId);
-    return { combat, combatant, token, key, draft, turn, grid, units, factor, targets, target, pickerKey, pickSpellTarget };
+    const model = { combat, combatant, token, key, draft, turn, grid, units, factor, targets, target, pickerKey, pickSpellTarget };
+    if (this.#onTurn(model) && this.#loaded.get(key) !== turn) {
+      this.#loaded.set(key, turn);
+      const saved = recover(model);
+      if (saved) {
+        this.#applied.set(key, saved.applied);
+        if (saved.run) this.#runs.set(key, saved.run);
+        if (saved.hit) this.#hits.set(key, saved.hit);
+        if (saved.movement) this.#movement.set(key, saved.movement);
+        if (saved.interrupted) ui.notifications.warn("Action interrupted. Check chat and resources before retrying.");
+      }
+    }
+    return model;
   }
 
   #available(model) {
@@ -1518,6 +1577,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
 
   async #executeQueue(event, run, mode) {
     if (run.running) return;
+    const initial = this.#selection();
     run.running = true;
     run.pause = false;
     run.retry = false;
@@ -1534,6 +1594,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       while (run.results.length < run.steps.length) {
         const live = current();
         if (!live) return stop("Queue paused. Review the turn and selection before continuing.");
+        this.#checkpoint(live, true);
         const step = run.steps[run.results.length];
         if (run.defense) {
           const result = defenseResult(live, run.defense);
@@ -1619,6 +1680,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       stop("Queue stopped. Review the last roll before retrying.");
     } finally {
       run.running = false;
+      this.#checkpoint(initial);
       if (this.rendered) void this.render();
     }
   }
@@ -1895,6 +1957,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const prep = bowPlan(model);
     const { autoAttack, autoGrapple, offerAuto } = executionOptions(model.draft, prep);
     const plannedGrapple = autoGrapple && currentGrapple(model);
+    const connection = this.#connection;
     const automatic = offerAuto && this.#automatic && !game.paused;
     const plannedAttack = autoAttack && draftAttack(model);
     const wait = waitPlan(model);
@@ -1916,6 +1979,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (model.token.actor.system.conditions.maneuver !== model.draft.maneuver) {
         throw new Error("Game Aid did not report the selected maneuver as active.");
       }
+      const live = this.#selection();
+      if (live.turn !== model.turn || live.token !== model.token || !this.#onTurn(live)) return;
       if (wait) {
         const armedWait = await armWait(model, wait.input, wait.attack, ammoFor(model.draft, wait.attack));
         if (!armedWait) throw new Error("Wait could not be saved");
@@ -1930,13 +1995,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const progress = cast && !cast.spent && !lostConcentration(model.combat, model.token)
         ? { key: cast.key, round: cast.round, count: cast.count } : null;
       if (progress || casting.progress) this.#drafts.update(model.key, { casting: { ...casting, progress } });
-      await whisperPlan(model);
+      const whisper = whisperPlan(model);
       const steps = plannedSteps(model.draft);
       if (steps.length) {
         this.#runs.set(model.key, newRun(model.turn, steps));
         this.#drafts.update(model.key, { queue: [] });
         this.#focusSection = "queue";
       }
+      this.#checkpoint(model, automatic);
+      await whisper;
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver confirmation failed", error);
       ui.notifications?.error("The Game Aid could not confirm the maneuver. Check the Combat Tracker and try again.");
@@ -1945,7 +2012,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#busy = null;
       if (this.rendered) void this.render();
     }
-    if (!automatic) return;
+    if (!automatic || connection !== this.#connection) return;
     const run = this.#runs.get(model.key);
     if (run?.turn === model.turn) return this.#executeQueue(event, run, "auto");
 
@@ -2830,7 +2897,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       viewEncounter(model.combat);
       await advanceTurn(model.combat);
-      this.#finishedTurn.set(model.key, `${model.key}:${model.combat.round}:${model.combat.turn}`);
+      this.#finishedTurn.set(model.key, turnStamp(model.combat, model.key));
       await this.#changeReadiness(model, false);
     } catch (error) {
       console.error("GURPS Combat Oracle | Could not end turn", error);
@@ -2863,6 +2930,7 @@ Hooks.once("init", () => {
     choices: INJURY_MODES, default: "assisted", onChange: () => planner?.refresh(),
     hint: "Manual hides injury prompts. Assisted offers checks and status buttons. Automatic also applies prone and physical stun after failed checks and clears stun on recovery. Rolls require a click."
   });
+  Hooks.on("preUpdateCombat", stampTurn);
   Hooks.on("preUpdateActor", captureInjury);
   game.settings.register(MODULE_ID, "waitMode", {
     name: "Wait triggers", scope: "world", config: true, restricted: true, type: String,
@@ -2930,7 +2998,7 @@ Hooks.once("init", () => {
       dashboard.refresh();
     }
   });
-  for (const hook of ["canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
+  for (const hook of ["userConnected", "canvasReady", "sightRefresh", "visibilityRefresh", "renderCombatTracker", "pauseGame",
     "combatTurnChange", "createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant",
     "deleteCombatant", "createToken", "updateToken", "deleteToken", "updateActor", "createItem", "updateItem",
     "deleteItem", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect", "updateScene", "updateWall",
@@ -2955,6 +3023,10 @@ Hooks.once("init", () => {
 
 Hooks.once("ready", async () => {
   if (game.system.id !== "gurps") return;
+  for (const name of ["disconnect", "connect"]) game.socket?.on?.(name, () => {
+    planner?.connectionChanged();
+    dashboard.refresh();
+  });
   const systemFile = path => new URL(`../../../systems/gurps/module/${path}`, import.meta.url).href;
   const [movement, lengths, tokens, actions, modifiers] = await Promise.allSettled([
     import(systemFile("actor/move.js")), import(systemFile("data/common/length.js")), import(systemFile("utilities/token.js")),

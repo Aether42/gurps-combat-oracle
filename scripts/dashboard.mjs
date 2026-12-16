@@ -1,3 +1,4 @@
+import { epoch, online, reserve } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { maneuverLabel } from "./gurps.mjs";
 import { effectRows } from "./turn-checklist.mjs";
@@ -31,7 +32,7 @@ function rowFor(combat, doc, targets, advanced, localTimers) {
   let defenderId;
   const alerts = [], details = [];
   function button(label, kind, operation, ...revision) {
-    const code = JSON.stringify([combat.id, combat.round, combat.turn, doc.id, kind, operation, ...revision]);
+    const code = JSON.stringify([combat.id, combat.round, combat.turn, epoch(combat), doc.id, kind, operation, ...revision]);
     return { label, code, kind, operation, revision };
   }
   function detail(label, value, controls = []) {
@@ -125,7 +126,7 @@ function targetsFor(combat) {
 }
 
 export function dashboardData(combat, advanced, attention, localTimers) {
-  if (!game.user.isGM || !combat?.active) return { empty: true };
+  if (!online() || !game.user.isGM || !combat?.active) return { empty: true };
   const targets = targetsFor(combat);
   const order = [...combat.turns];
   for (const doc of combat.combatants.contents) if (!order.includes(doc)) order.push(doc);
@@ -141,7 +142,7 @@ export function dashboardData(combat, advanced, attention, localTimers) {
 }
 
 export async function dashboardAction(combat, data, advanced, openPlanner) {
-  if (!game.user.isGM || !combat?.active || game.combats.active !== combat || data.combat !== combat.id) return false;
+  if (!online() || !game.user.isGM || !combat?.active || game.combats.active !== combat || data.combat !== combat.id) return false;
   const doc = combat.combatants.contents.find(item => item.id === data.id);
   if (!doc) return false;
   const { row, model, actor } = rowFor(combat, doc, targetsFor(combat), advanced);
@@ -159,6 +160,16 @@ export async function dashboardAction(combat, data, advanced, openPlanner) {
     if (kind === "planner") await openPlanner(model.token, operation);
     return true;
   }
+  if (!model) return applyCommand({ combat, combatant: doc }, actor, kind, operation, id, revision);
+  return reserve(model, () => {
+    if (!game.user.isGM || game.combats.active !== combat || !combat.active || !combat.combatants.contents.includes(doc)) return false;
+    const latest = rowFor(combat, doc, targetsFor(combat), advanced).row;
+    return latest.details.some(detail => detail.controls.some(item => item.code === data.code));
+  }, () => applyCommand(model, actor, kind, operation, id, revision));
+}
+
+async function applyCommand(model, actor, kind, operation, id, revision) {
+  const { combat, combatant: doc } = model;
   if (kind === "ready") return setReadiness(doc, operation === "on");
   if (kind === "stun") {
     await actor.toggleStatusEffect("stun", { active: operation === "on" });

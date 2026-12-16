@@ -3,6 +3,10 @@ import test from "node:test";
 import { dashboardAction, dashboardData, installDashboard } from "../scripts/dashboard.mjs";
 import { shareTimer, sharedTimers } from "../scripts/spellcasting.mjs";
 
+import { defenseView, respondDefense, sendDefense } from "../scripts/active-defense.mjs";
+import { reserve, stampTurn } from "../scripts/turn-sync.mjs";
+import { currentWait } from "../scripts/wait.mjs";
+
 function roster() {
   const scene = {};
   let sequence = 0;
@@ -178,4 +182,65 @@ test("tracker adds one GM launcher and removes it on permission loss", () => {
   game.user.isGM = false;
   render();
   assert.equal(buttons.length, 0);
+});
+
+
+test("GM and two players share a defense across refresh and reject stale commands after rollback", async () => {
+  const combat = roster();
+  const [source, target, guard] = combat.turns;
+  globalThis.GURPS = {};
+  const gm = game.user;
+  const client = combatant => ({ combat, combatant, token: combatant.token.object,
+    targets: combat.turns.map(doc => ({ token: doc.token.object, id: doc.token.object.id, name: doc.name })),
+    draft: { requestDefense: true } });
+  await source.unsetFlag("", "defenseRequest");
+  game.user = { id: "a" };
+  const attacker = client(source);
+  attacker.target = attacker.targets[1];
+  const id = await sendDefense(attacker, target.id, {}, false);
+  assert.ok(id);
+  game.user = gm;
+  const stale = command(combat, target, "Mark unready");
+  assert.ok(command(combat, source, "Hit"));
+  game.user = { id: "b" };
+  assert.equal(defenseView(client(target)).id, id);
+  const respond = () => respondDefense(() => client(target), { id, operation: "none" });
+  assert.equal(await respond(), true);
+  assert.equal(await respond(), false);
+  game.user = { id: "a" };
+  assert.equal(defenseView(client(source)).result, "hit");
+  game.user = gm;
+  foundry.utils.setProperty = (changes, path, value) => { changes.initiative = value; };
+  combat.getFlag = () => combat.initiative;
+  const advance = turn => {
+    const changes = { turn };
+    stampTurn(combat, changes);
+    Object.assign(combat, changes, { combatant: combat.turns[turn] });
+  };
+  advance(1);
+  assert.ok(currentWait(combat, guard));
+  advance(0);
+  assert.equal(currentWait(combat, guard), null);
+  assert.equal(defenseView(client(source)), null);
+  assert.equal(await dashboardAction(combat, stale, true), false);
+});
+
+test("overlapping owner actions execute once and recover from a lost lease", async () => {
+  const combat = roster();
+  const doc = combat.combatant;
+  const model = { combat, combatant: doc, token: doc.token.object };
+  game.users = [{ id: "another", isGM: true, active: true }];
+  const notices = [];
+  globalThis.ui = { notifications: { warn: message => notices.push(message) } };
+  let effects = 0;
+  const act = () => reserve(model, () => true, () => ++effects);
+  await Promise.all([act(), act()]);
+  assert.equal(effects, 1);
+  assert.equal(notices.length, 1);
+  assert.equal(doc.getFlag("", "actionLease"), undefined);
+  await doc.setFlag("", "actionLease", { id: "lost", stamp: "enc:3:0", until: 1 });
+  await act();
+  assert.equal(effects, 2);
+  await reserve(model, () => false, () => ++effects);
+  assert.equal(effects, 2);
 });

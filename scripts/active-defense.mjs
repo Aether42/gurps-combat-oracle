@@ -1,3 +1,4 @@
+import { branch, epoch } from "./turn-sync.mjs";
 import { MODULE_ID } from "./state.mjs";
 import { defenseModifier, sheetDefenses } from "./attack-comparison.mjs";
 import { circumstances, nativeDefense, performAttack } from "./attack-modifiers.mjs";
@@ -18,7 +19,7 @@ export function privateRoll(event) {
 
 function current(combat, source, request) {
   return Boolean(request?.id && combat.active && combat.started && combat.combatant?.id === source.id
-    && combat.round === request.round && combat.turn === request.turn);
+    && epoch(combat) === (request.epoch ?? "") && combat.round === request.round && combat.turn === request.turn);
 }
 
 function visible(model, other) {
@@ -37,8 +38,8 @@ function counts(model) {
   const index = combat.turns.indexOf(combatant);
   const cycle = combat.round - (index > combat.turn ? 1 : 0);
   const last = flag(combatant, REPLY);
-  const used = { cycle, dodge: 0, parry: 0, block: 0, retreatFrom: "" };
-  if (last?.cycle === cycle) {
+  const used = { cycle, branch: branch(combat), dodge: 0, parry: 0, block: 0, retreatFrom: "" };
+  if (last?.cycle === cycle && (last.branch ?? "") === used.branch) {
     if (typeof last.retreatFrom === "string") used.retreatFrom = last.retreatFrom;
     for (const key of Object.keys(names)) if (Number.isSafeInteger(last[key]) && last[key] > 0) used[key] = last[key];
   }
@@ -153,7 +154,7 @@ export function requestReason(model) {
 export async function sendDefense(model, targetId, roll, critical) {
   if (!model || !targetId || defenseTarget(model)?.id !== targetId || requestReason(model)) return null;
   const { combatant, combat } = model;
-  const request = { id: foundry.utils.randomID(), targetId, round: combat.round, turn: combat.turn,
+  const request = { id: foundry.utils.randomID(), targetId, epoch: epoch(combat), round: combat.round, turn: combat.turn,
     defenseBonus: roll.defenseBonus, dodgeBonus: roll.dodgeBonus, ranged: roll.ranged === true, critical, ruling: "" };
   if (!current(combat, combatant, request)) return null;
   await combatant.setFlag(MODULE_ID, REQUEST, request);

@@ -32,7 +32,8 @@ export function outcome(mode, first, second) {
 }
 
 function opponent(model, other) {
-  if (!other || other.id === model.combatant.id || (!game.user.isGM && (other.hidden || model.combatant.hidden))) return;
+  if (!other || other.id === model.combatant.id || (!game.user.isGM && (other.hidden || model.combatant.hidden
+    || other.token?.hidden || other.token?.object?.document?.hidden || other.token?.object?.visible === false))) return;
   return model.targets.find(item => item.token === other.token?.object && item.token !== model.token);
 }
 

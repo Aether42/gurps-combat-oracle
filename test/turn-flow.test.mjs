@@ -2524,3 +2524,104 @@ for (const interruption of ["blocked", "short", "hidden", "turn", "range", "paus
     if (interruption === "short") assert.match(context.status, /stopped/);
   });
 }
+
+function browserSession(t, world) {
+  const tab = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true,
+    value: { getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value) } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "sessionStorage", previous);
+    else delete globalThis.sessionStorage;
+  });
+  world.token.actor.uuid = "Actor.pc";
+  world.guard.actor.uuid = "Actor.guard";
+  return async () => {
+    const planner = new world.planner.constructor();
+    const initial = await planner._prepareContext();
+    planner._onRender({ ...initial, target: null, selected: null }, {});
+    const action = (id, button) => planner.constructor.DEFAULT_OPTIONS.actions[id].call(planner, {}, button);
+    return { planner, initial, action };
+  };
+}
+
+test("same-tab reload pauses a confirmed queue and never repeats a completed step", async t => {
+  const world = await setup({ targetId: "guard", attackChoices: { options: ["dual"] } });
+  const reload = browserSession(t, world);
+  const { change, confirm } = queueControls(world);
+  change("fill");
+  change("condition", 1, "pause");
+  let rolls = 0;
+  GURPS.performAction = () => { rolls++; return true; };
+  await confirm();
+  assert.equal(rolls, 1);
+  const restored = await reload();
+  assert.equal(restored.initial.queue.done, 1);
+  assert.equal(restored.initial.queue.paused, true);
+  assert.equal(rolls, 1);
+  await queueControls(restored).run("next", 1);
+  assert.equal(rolls, 2);
+  assert.equal((await reload()).initial.queue.done, 2);
+  world.combat.getFlag = () => ({ id: "rewound" });
+  assert.equal((await reload()).initial.queue.active, false);
+});
+
+test("damage review survives reload without another deduction and rejects a replaced target", async t => {
+  const world = await spending();
+  const reload = browserSession(t, world);
+  const { review } = guide(world);
+  await world.confirm();
+  const before = await review();
+  const fp = world.token.actor.system.FP.value;
+  assert.equal((await reload()).initial.damageReview.id, before.id);
+  world.guard.actor = { uuid: "Actor.other", system: {} };
+  const changed = (await reload()).initial.damageReview;
+  assert.match(changed.reason, /changed/);
+  assert.equal(world.token.actor.system.FP.value, fp);
+});
+
+test("offline planner rejects actions and a stale rendered button cannot act after rollback", async () => {
+  const world = await setup();
+  game.socket = { connected: false };
+  assert.match((await world.planner._prepareContext()).emptyMessage, /Disconnected/);
+  game.socket.connected = true;
+  world.combat.getFlag = () => ({ id: "next" });
+  world.action("use");
+  await world.action("confirm", { closest: () => ({ dataset: { gcoTurn: world.initial.turn } }) });
+  assert.deepEqual(world.calls, []);
+});
+
+test("a reloaded initiator can consume a pending defense without replaying the first attack", async t => {
+  const world = await setupDefense();
+  const reload = browserSession(t, world);
+  world.change("add");
+  await world.confirm();
+  const restored = await reload();
+  const { id } = restored.initial.defenseRequest;
+  assert.equal(restored.initial.queue.waiting, "pending");
+  await world.view(true);
+  await world.defend("none", id);
+  await world.view(false);
+  const controls = queueControls(restored);
+  await controls.run("next", 0);
+  assert.equal((await controls.queue()).done, 1);
+  assert.equal(world.sent.length, 1);
+});
+
+test("an interrupted roll restores a warning and requires an explicit decision", async t => {
+  const world = await setup();
+  const reload = browserSession(t, world);
+  const { change, confirm } = queueControls(world);
+  change("add");
+  let finish;
+  GURPS.performAction = () => new Promise(resolve => { finish = resolve; });
+  const started = confirm();
+  await new Promise(resolve => setImmediate(resolve));
+  const { initial } = await reload();
+  finish(false);
+  await started;
+  assert.equal(initial.queue.retry, true);
+  assert.equal(initial.queue.running, false);
+  assert.match(initial.queue.message, /Check chat/);
+  assert.match(world.warnings.at(-1), /before retrying/);
+});
