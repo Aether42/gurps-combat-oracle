@@ -436,6 +436,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     window: { title: "GURPS Combat Oracle", icon: PLANNER_ICON, resizable: true },
     position: { width: 448, height: "auto" },
     actions: {
+      fold: TurnPlanner.#fold,
       toggleView: TurnPlanner.#toggleView,
       moreOptions: TurnPlanner.#moreOptions,
       savedPlan: TurnPlanner.#savedPlan,
@@ -499,8 +500,30 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #displayedTurn = null;
   #helpOpen = false;
   #focusSection = null;
-  #spellsOpen = true;
-  #comparisonOpen = false;
+  #panelKey = [MODULE_ID, game.world.id, game.user.id, "panels"].join(":");
+  #panels = this.#readPanels();
+
+  #readPanels() {
+    const defaults = { options: true, resources: true, queue: true, compare: false, spell: true };
+    try {
+      const saved = JSON.parse(globalThis.localStorage?.getItem(this.#panelKey) || "null");
+      for (const key of Object.keys(defaults)) if (typeof saved?.[key] === "boolean") defaults[key] = saved[key];
+    } catch { /* Keep defaults if browser storage is unavailable. */ }
+    return defaults;
+  }
+
+  #setPanel(id, open) {
+    if (!Object.hasOwn(this.#panels, id) || this.#panels[id] === open) return;
+    this.#panels[id] = open;
+    try { globalThis.localStorage?.setItem(this.#panelKey, JSON.stringify(this.#panels)); }
+    catch { /* Keep this planner's preferences in memory. */ }
+  }
+
+  static #fold(_event, button) {
+    const id = button.dataset.id;
+    this.#setPanel(id, !this.#panels[id]);
+    void this.render();
+  }
   #ruleTopic = null;
   #focusRules = false;
   #pickerKey = null;
@@ -564,6 +587,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #busy = null;
   #readinessPending = new Set();
   #refreshPending = false;
+  #sceneTimer = null;
+
+  refreshScene() {
+    if (!this.rendered || this.#refreshPending || this.#sceneTimer !== null) return;
+    this.#sceneTimer = setTimeout(() => {
+      this.#sceneTimer = null;
+      this.refresh();
+    }, 75);
+  }
   #plotKey = null;
   #plotMoveHook = null;
   #dragPreview = null;
@@ -593,6 +625,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   refresh(token, controlled) {
     if (controlled) this.#lastControlledId = token.id;
     if (!this.rendered || this.#refreshPending) return;
+    clearTimeout(this.#sceneTimer);
+    this.#sceneTimer = null;
     this.#refreshPending = true;
     requestAnimationFrame(() => {
       this.#refreshPending = false;
@@ -608,11 +642,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!online()) return { emptyMessage: "Disconnected. Reconnect to review the current turn." };
     const combat = game.combats?.active;
     if (!globalThis.canvas?.ready || !combat) return { emptyMessage: "Open a scene with an active combat encounter." };
-    const entries = combat.combatants.contents.flatMap(combatant => {
+    const entries = [];
+    for (const combatant of combat.combatants.contents) {
       const token = combatant.token?.object;
-      if (!token?.isOwner || !token.actor?.isOwner || token.document.parent !== canvas.scene) return [];
-      return [{ combatant, token }];
-    });
+      if (!token?.isOwner || !token.actor?.isOwner || token.document.parent !== canvas.scene) continue;
+      entries.push({ combatant, token });
+    }
     const selection = actingCombatant(entries, this.#lastControlledId);
     if (!selection) return { emptyMessage: entries.length
       ? "Select a combat token you control." : "Add a token you control to this encounter." };
@@ -624,9 +659,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const { units, factor } = sceneMeasure();
     const pickSpellTarget = draft.maneuver === CONCENTRATE;
     const pickerKey = pickSpellTarget ? `${key}:spell` : key;
-    const targets = sceneTargetRows(canvas.tokens.placeables, token, grid, units, game.user.isGM, dispositionFilters(),
-      { includeSelf: pickSpellTarget });
     const targetId = pickSpellTarget ? draft.spellTargetId : draft.targetId;
+    const targets = sceneTargetRows(canvas.tokens.placeables, token, grid, units, game.user.isGM, dispositionFilters(),
+      { includeSelf: pickSpellTarget, list: this.#pickerKey === pickerKey, targetId });
     const target = targets.find(candidate => candidate.id === targetId);
     const model = { combat, combatant, token, key, draft, turn, grid, units, factor, targets, target, pickerKey, pickSpellTarget };
     if (this.#onTurn(model) && this.#loaded.get(key) !== turn) {
@@ -695,6 +730,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   clearCanvas() {
+    clearTimeout(this.#sceneTimer);
+    this.#sceneTimer = null;
     this.#nativeTarget.reset();
     this.#boardFocus?.abort();
     this.#stopPlot();
@@ -790,7 +827,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#expandedPlan = null;
       this.#pickerKey = null;
       this.#nativeTarget.reset();
-      this.#spellsOpen = true;
+      this.#setPanel("spell", true);
       this.#focusSection = "plan";
       return this.#update(patch);
     }
@@ -860,6 +897,31 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     return list;
   }
 
+  #rememberPosition(turn) {
+    if (this.#displayedTurn !== turn || !this.rendered) return;
+    const body = this.element?.querySelector?.(".gco-body");
+    if (!body?.querySelectorAll) return;
+    const top = body.getBoundingClientRect().top;
+    const anchor = body.scrollTop > 0 && [...body.querySelectorAll("[data-section]")].find(node =>
+      node.getBoundingClientRect().bottom > top);
+    const open = [...body.querySelectorAll("details[open][data-disclosure]")].map(node => node.dataset.disclosure);
+    return { open, scroll: body.scrollTop, section: anchor?.dataset?.section,
+      offset: anchor ? anchor.getBoundingClientRect().top - top : 0 };
+  }
+
+  #restorePosition(part, position) {
+    if (!position) return;
+    const body = part.querySelector(".gco-body");
+    if (!body) return;
+    for (const node of body.querySelectorAll("details[data-disclosure]")) {
+      node.open = position.open.includes(node.dataset.disclosure);
+    }
+    if (this.#focusSection) return;
+    const anchor = position.section && body.querySelector('[data-section="' + position.section + '"]');
+    if (anchor) body.scrollTop += anchor.getBoundingClientRect().top - body.getBoundingClientRect().top - position.offset;
+    else body.scrollTop = position.scroll;
+  }
+
   async _prepareContext() {
     const model = this.#selection();
     if (!model.key) {
@@ -867,6 +929,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       return { emptyMessage: model.emptyMessage };
     }
     const { combat, combatant, token, key, draft, turn, target, targets, grid, pickerKey, pickSpellTarget } = model;
+    const panels = this.#advanced ? { ...this.#panels } : { resources: true, queue: true };
     const currentManeuver = token.actor.system?.conditions?.maneuver;
     const grlActive = grlEnabled();
     const ruleTerms = new Map();
@@ -940,7 +1003,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       warning: resourceEntry?.warning, variable: resourceEntry?.variable,
       queued: Boolean(queue.rows.length && (!queue.active || queue.pending)),
       ranged: !queue.pending && attackPlan && attack?.kind === "ranged",
-      supplies: !queue.pending && attackPlan && attack?.kind === "ranged" && choices(inventory(token.actor), costs.link),
+      get supplies() { return this.ranged && choices(inventory(token.actor), costs.link); },
       missing: costs?.link && !costs.costs.some(cost => cost.id === costs.link),
       entries: attackEntries.filter(entry => maneuver.id === "ready" || resourceKey(entry) === resourceEntry?.key)
         .map(entry => ({ key: resourceKey(entry), label: entry.label, state: draft.readiness[resourceKey(entry)] }))
@@ -955,7 +1018,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       missing: Boolean(targetId && !target), clearable: Boolean(targetId),
       label: pickSpellTarget ? "Spell target" : "Draft target",
       filters: choices(FILTERS.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) })), filter),
-      targets: targets.filter(entry => filter === "all" || entry.filter === filter)
+      targets: this.#pickerKey !== pickerKey ? [] : targets.filter(entry => filter === "all" || entry.filter === filter)
         .map(entry => ({ ...entry, selected: entry.id === target?.id }))
     } : null;
     const feintSkills = ["feint", "aoa_feint"].includes(maneuver.id) ? getFeintSkills(token.actor) : null;
@@ -987,14 +1050,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         disabled: !permitted || Boolean(reason), reason: permitted ? reason : unavailable };
     });
     const spellPlan = maneuver.id === CONCENTRATE
-      ? { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id), targetPicker } : null;
+      ? { open: this.#panels.spell, name: spell?.label, spells: this.#panels.spell && choices(spells, spell?.id), targetPicker } : null;
     const ongoing = facts.ongoing.map(item => {
       const plan = spellCost(token.actor, item.label, item.maintain);
       return { ...item, shared: timerShared(combatant, item), canShare: this.#advanced && combatant.isOwner && !item.expired,
         trackable: item.maintain != null, warning: item.dueNow && plan.warning,
         canPay: this.#canAct(model) && item.dueNow && !resourceReason(plan) };
     });
-    if (spell && this.#spellsOpen) {
+    if (spell && this.#panels.spell) {
       spellPlan.id = spell.id;
       spellPlan.casting = facts.casting;
       spellPlan.mode = RESOURCE_MODES[mode];
@@ -1014,11 +1077,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const armor = locationDR(defender, entry.id, damage.type);
         return armor ? { ...entry, label: `${entry.label} · DR ${armor.label}` } : entry;
       });
-      comparison = {
+      comparison = { open: this.#panels.compare, pinned: Boolean(draft.pinned) };
+      if (panels.options) Object.assign(comparison, {
         circumstances: circumstances.filter(field => !field.kind || field.kind === attack?.kind).map(({ id, label }) =>
           ({ id, label: id === "speed" ? "Target speed (yd/s)" : label, speed: id === "speed", value: attackChoices.circumstances[id] ?? "" })),
         situational: attackChoices.situational,
-        open: this.#comparisonOpen, pinned: Boolean(draft.pinned),
         options: ATTACK_OPTIONS.filter(option => attackChoices.options.includes(option.id)
           || attackOptionEnabled(option) && (!attack || !option.kind || option.kind === attack.kind)).map(option => {
           const checked = attackChoices.options.includes(option.id);
@@ -1037,8 +1100,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         rapidFire: attackChoices.options.includes("rapidFire"), shots: effects.shots, maxShots: maxRapidFireShots(attack),
         optionReason: effects.reason, fpCost: effects.reason ? null : effects.fpCost || null,
         fpShortfall: !effects.reason && effects.fpCost > 0 && effects.fpAvailable !== null && effects.fpCost > effects.fpAvailable
-      };
-      if (this.#comparisonOpen) {
+      });
+      if (this.#panels.compare) {
         const scores = sheetDefenses(defender);
         const defenseOption = DEFENSE_OPTIONS.find(entry => entry.id === draft.defenseType);
         const manualDefense = defenseOption.id === "manual";
@@ -1138,7 +1201,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const canEndTurn = this.#canEndTurn(model);
     const primary = !canMove && confirmed && buttons.find(button =>
       !button.disabled && button.id !== "damage" && draftActions.some(action => action.id === button.id));
-    if (primary && !prep?.next) primary.primary = true;
+    const finishedRoll = facts.rolled && (!this.#advanced || guided);
+    if (primary && !prep?.next && !queue.active && !finishedRoll) primary.primary = true;
+    if (facts.rolled && attackPlan && !this.#advanced) {
+      const roll = buttons.find(button => button.id === "roll");
+      if (roll) roll.label = "Roll again";
+    }
     let status = "";
     if (this.#busy) status = this.#busy;
     else if (maneuver.unavailable) status = "Choose a maneuver available in this world";
@@ -1186,13 +1254,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (defenseRequest?.pending && !defenseRequest.incoming && !this.#busy) {
       executionHint = "Waiting for defense. Ending the turn expires this request.";
     }
-    if (damageReview) executionHint = block || (damageReview.shared ? "Apply injury in the Game Aid." : "Resolve defense at the table before rolling damage.");
-    if (!this.#busy && ongoing.some(item => item.dueNow)) executionHint = "Spell maintenance due. Review Active spells before ending your turn.";
+    if (damageReview) executionHint = block || damageReview.reason || (damageReview.shared ? "Apply injury in the Game Aid." : "Resolve defense at the table before rolling damage.");
+    if (!executionHint && !this.#busy && ongoing.some(item => item.dueNow)) executionHint = "Spell maintenance due. Review Active spells before ending your turn.";
     const blockers = confirmed && !queue.pending && !damageReview ? [
-      { label: "Play move", reason: showMove && moveHint },
-      ...buttons.filter(button => button.disabled),
+      { label: "Play move", reason: showMove && (this.#advanced || draft.route) && moveHint },
+      ...buttons.filter(button => button.visible && button.disabled),
       { label: "End turn", reason: endHint }
-    ].filter(item => item.reason && item.reason !== executionHint) : [];
+    ].filter((item, i, all) => item.reason && item.reason !== executionHint
+      && all.findIndex(entry => entry.reason === item.reason) === i) : [];
     // View state only. Never rewrite saved choices, queue steps or costs when changing modes.
     const advanced = this.#advanced;
     const expanded = this.#expandedPlan === `${turn}:${maneuver.id}`;
@@ -1204,6 +1273,9 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const custom = attackPlan && (attackChoices.options.length > 0 || attackChoices.situational
       || Object.keys(attackChoices.circumstances).length > 0);
     const uiView = {
+      moveShortcut: !advanced && confirmed && showMove && !draft.route && !moved && !damageReview && !queue.pending && selected.route && rollReason,
+      queueBlocked: queue.waiting === "pending" || queue.waiting === "missing",
+      showMoveButton: showMove && (advanced || Boolean(draft.route)),
       expanded, showExtras, custom: Boolean(custom),
       more: !advanced && Boolean(attackPlan || (showQueue && !queue.active)),
       queuePreview: !advanced && !confirmed && showQueue && queue.rows.length > 0,
@@ -1213,14 +1285,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       showResources, entries: showExtras || maneuver.id === "ready" ? resources?.entries : tracked,
       showDefense: showExtras || draft.requestDefense,
       chance: preview.roll && percent.format(preview.roll.chance), skill: preview.roll?.skill, positionLabel,
-      showStatus: advanced || !canUse || this.#busy || moved || waiting,
+      showStatus: advanced || (!confirmed && !canUse) || this.#busy || moved || waiting,
       showDetails: advanced || expanded || Boolean(custom),
       showUse: advanced || onTurn, simpleMove: !advanced && !draft.route && !selected.route && !this.#plotKey,
       queueShortcut: showQueue && !queue.active,
       saveWarning: this.#drafts.status(key) === "Draft saved for this session"
     };
     return {
-      key, turn, guided, damageReview, advanced, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
+      viewport: this.#rememberPosition(turn), key, turn, guided, damageReview, advanced, panels, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
       favorites: maneuverEditing && !this.#confirmation && !this.#plotKey && !checklist?.ending && this.#planMenu(model),
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
@@ -1237,7 +1309,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       progress: facts.progress,
       showReadiness: combatant.hasPlayerOwner, ready, phase, summary, recipient, details,
       saveStatus: this.#drafts.status(key), executionHint, canMove, canEndTurn,
-      primaryEnd: confirmed && !canMove && !draftActions.length && !selected.queued,
+      primaryEnd: confirmed && canEndTurn && !damageReview && !queue.pending && !canMove && !selected.queued
+        && !defenseRequest?.pending && !checklist?.pending?.length && (!draftActions.length || queue.active || finishedRoll),
       forecastLabel: attackPlan && preview.roll && `${positionLabel} · Skill ${preview.roll.skill} · ${percent.format(preview.roll.chance)} roll success`,
       canSetReadiness: !this.#busy && canSetReadiness(combatant) && !this.#readinessPending.has(key),
       maneuvers: options, selected, attack, attacks: choices(attackEntries, attack?.id),
@@ -1282,6 +1355,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#drawQueue();
     this.#targetHighlight.show(context.target?.token);
     const part = this.element.querySelector(".gco-planner");
+    this.#restorePosition(part, context.viewport);
     if (context.checklist?.next && this.#displayedTurn !== context.turn && !this.#focusSection) {
       const body = part.querySelector(".gco-body");
       if (body) body.scrollTop = 0;
@@ -1293,7 +1367,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (section) {
         section.scrollIntoView({ block: "start" });
         const control = section.querySelector('[data-action="suggest"]:enabled')
-          ?? section.querySelector("select:enabled, button:enabled, input:enabled") ?? section;
+          ?? section.querySelector('select:enabled, button:enabled:not([data-action="fold"]), input:enabled') ?? section.querySelector('button:enabled') ?? section;
         control.focus({ preventScroll: true });
       }
     }
@@ -1464,9 +1538,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#helpOpen = id === "help" && !this.#helpOpen;
     this.#focusSection = id === "help" && !this.#helpOpen ? "plan" : id;
     if (id === "target") this.#pickerKey = model.pickerKey;
-    if (id === "spell") this.#spellsOpen = true;
+    this.#setPanel(id, true);
     if (id === "options" || id === "compare" || button.dataset.view === "advanced") this.#advanced = true;
-    if (id === "compare") this.#comparisonOpen = true;
     void this.render();
   }
 
@@ -1824,13 +1897,13 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static #toggleSpells() {
-    this.#spellsOpen = !this.#spellsOpen;
+    this.#setPanel("spell", !this.#panels.spell);
     void this.render();
   }
 
   static #toggleComparison() {
-    this.#comparisonOpen = !this.#comparisonOpen;
-    if (this.#comparisonOpen) this.#focusSection = "compare";
+    this.#setPanel("compare", !this.#panels.compare);
+    if (this.#panels.compare) this.#focusSection = "compare";
     void this.render();
   }
 
@@ -3006,7 +3079,9 @@ Hooks.once("init", () => {
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, (...args) => {
       if (hook === "renderCombatTracker") dashboard.tracker(...args);
-      if (!["sightRefresh", "visibilityRefresh", "updateWall", "createWall", "deleteWall"].includes(hook)) dashboard.refresh();
+      const geometry = ["sightRefresh", "visibilityRefresh", "updateWall", "createWall", "deleteWall", "moveToken"].includes(hook)
+        || (hook === "updateToken" && Object.keys(args[1] ?? {}).every(key => ["x", "y", "rotation", "elevation"].includes(key)));
+      if (!geometry) dashboard.refresh();
       if (hook === "updateActor") notifyInjury(...args);
       if (hook === "updateCombatant") {
         notifyWait(...args);
@@ -3016,7 +3091,8 @@ Hooks.once("init", () => {
       if (["updateToken", "moveToken", "updateCombat", "updateActor", "createActiveEffect", "updateActiveEffect"].includes(hook)) {
         void detectWait(hook, ...args).catch(error => console.warn("GURPS Combat Oracle | Wait detection failed", error));
       }
-      planner?.refresh();
+      if (geometry) planner?.refreshScene();
+      else planner?.refresh();
     });
   }
 });

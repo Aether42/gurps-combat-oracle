@@ -22,7 +22,7 @@ function meter(resource) {
 }
 
 // Build commands from current documents. Only an exact match from a fresh row can run.
-function rowFor(combat, doc, targets, advanced, localTimers) {
+function rowFor(combat, doc, targets, advanced, localTimers, index) {
   const model = modelFor(combat, doc, targets);
   const actor = model?.token.actor ?? doc.actor;
   const { HP, FP, conditions } = actor?.system ?? {};
@@ -74,7 +74,7 @@ function rowFor(combat, doc, targets, advanced, localTimers) {
       detail("Defense", defense.unavailable ? "Unavailable" : `${defense.name} · ${defense.status}`,
         defense.unavailable ? [] : defense.ruling ? [rule("Clear ruling", "reset")] : [rule("Hit", "hit"), rule("Defended", "defended")]);
     }
-    for (const contest of contestRows(model)) {
+    for (const contest of contestRows(model, index?.contests.get(doc.id))) {
       if (contest.canReply) alerts.push("Contest response");
       if (contest.incoming) continue;
       if (contest.unavailable || contest.result === "pending" || contest.repeat) alerts.push(contest.verdict || "Contest unavailable");
@@ -84,7 +84,7 @@ function rowFor(combat, doc, targets, advanced, localTimers) {
     }
     if (advanced) {
       const technical = game.settings.get(MODULE_ID, "grapplingRuleset") === "technical";
-      for (const hold of grappleState(model, true).rows) {
+      for (const hold of grappleState(model, true, index?.holds.get(doc), index?.byToken).rows) {
         const edit = (label, op) => button(label, "hold", op, hold.id, hold.revision);
         const controls = hold.incoming ? [] : [edit(hold.pin ? "Unpin" : "Pin", "pin"), edit(hold.lock ? "Unlock" : "Lock", "lock")];
         if (!hold.incoming && technical) {
@@ -125,12 +125,35 @@ function targetsFor(combat) {
   });
 }
 
+// One index per render, never shared with command validation. Include both sides of every relationship.
+function relationships(docs, targets, advanced) {
+  const byId = new Map(docs.map(doc => [doc.id, doc]));
+  const contests = new Map(docs.map(doc => [doc.id, []]));
+  const holds = new Map(docs.map(doc => [doc, new Set()]));
+  for (const doc of docs) {
+    const request = doc.getFlag?.(MODULE_ID, "contest");
+    if (request?.id) {
+      contests.get(doc.id).push(doc);
+      if (request.targetId !== doc.id) contests.get(request.targetId)?.push(doc);
+    }
+    if (!advanced) continue;
+    for (const key of Object.keys(doc.flags?.[MODULE_ID] ?? {})) {
+      if (!key.startsWith("grapple_")) continue;
+      const other = byId.get(key.slice("grapple_".length));
+      if (!other) continue;
+      holds.get(doc).add(other);
+      holds.get(other).add(doc);
+    }
+  }
+  return { contests, holds, byToken: new Map(targets.map(entry => [entry.token, entry])) };
+}
+
 export function dashboardData(combat, advanced, attention, localTimers) {
   if (!online() || !game.user.isGM || !combat?.active) return { empty: true };
   const targets = targetsFor(combat);
-  const order = [...combat.turns];
-  for (const doc of combat.combatants.contents) if (!order.includes(doc)) order.push(doc);
-  const rows = order.map(doc => rowFor(combat, doc, targets, advanced, localTimers).row);
+  const order = [...new Set([...combat.turns, ...combat.combatants.contents])];
+  const index = relationships(order, targets, advanced);
+  const rows = order.map(doc => rowFor(combat, doc, targets, advanced, localTimers, index).row);
   const source = combat.combatant;
   const defense = source && rows.find(row => row.id === source.id);
   if (defense?.defenderId) {

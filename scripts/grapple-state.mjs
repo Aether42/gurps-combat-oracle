@@ -2,9 +2,10 @@ import { MODULE_ID } from "./state.mjs";
 
 // Each direction has one source of truth on the holder. Separate keys let
 // Foundry remove a single hold without rewriting unrelated opponents.
-function pair(holder, held, opponent, incoming, gm) {
+function pair(holder, held, opponent, incoming, gm, candidate = false) {
   const flag = `grapple_${held.id}`;
   const record = holder.getFlag?.(MODULE_ID, flag);
+  if (!record && !candidate) return null;
   const points = Number.isSafeInteger(record?.points) && record.points >= 0 ? record.points : 0;
   const pin = record?.pin === true;
   const lock = record?.lock === true;
@@ -16,18 +17,19 @@ function pair(holder, held, opponent, incoming, gm) {
   };
 }
 
-export function grappleState({ combat, combatant, targets, target }, gm) {
+// The dashboard already knows all recorded pairs. Ordinary planner reads still scan for new candidates.
+export function grappleState({ combat, combatant, targets, target }, gm, opponents = combat.combatants.contents, byToken) {
   const rows = [];
   let candidate, recorded = false;
-  const visible = new Map(targets.map(entry => [entry.token, entry]));
-  for (const other of combat.combatants.contents) {
+  const visible = byToken ?? new Map(targets.map(entry => [entry.token, entry]));
+  for (const other of opponents) {
     if (other === combatant || (!gm && (other.hidden || combatant.hidden))) continue;
     const opponent = visible.get(other.token?.object);
     if (!opponent || opponent.token === combatant.token?.object) continue;
-    const outgoing = pair(combatant, other, opponent, false, gm);
+    const outgoing = pair(combatant, other, opponent, false, gm, target === opponent);
     const incoming = pair(other, combatant, opponent, true, gm);
-    if (outgoing.active) rows.push(outgoing);
-    if (incoming.active) rows.push(incoming);
+    if (outgoing?.active) rows.push(outgoing);
+    if (incoming) rows.push(incoming);
     if (target === opponent) {
       recorded = outgoing.active;
       if (!recorded && outgoing.editable) candidate = outgoing;

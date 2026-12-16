@@ -412,3 +412,19 @@ test("a one-yard step toward a guard two yards away previews an endpoint in reac
   actor.checkCollision = () => true;
   assert.equal(approach(args), null);
 });
+
+test("closed picker measures secondary targets once per selection and rechecks movement", () => {
+  const actor = token("actor", 0);
+  const other = token("other", 4);
+  let calls = 0;
+  const grid = { isGridless: true, measurePath: ([, end]) => { calls++; return { distance: end.x }; } };
+  const read = () => sceneTargetRows([other], actor, grid, "yd", false, new Map(), { list: false })[0];
+  const row = read();
+  assert.equal(calls, 0);
+  assert.equal(row.distance, 4);
+  assert.equal(row.distanceText, "4 yd");
+  assert.equal(calls, 1);
+  other.document.getCenterPoint = () => ({ x: 6, y: 0 });
+  assert.equal(read().distance, 6);
+  assert.equal(calls, 2);
+});

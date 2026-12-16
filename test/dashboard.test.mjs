@@ -244,3 +244,34 @@ test("overlapping owner actions execute once and recover from a lost lease", asy
   await reserve(model, () => false, () => ++effects);
   assert.equal(effects, 2);
 });
+
+test("dashboard reads recorded holds without scanning every pair and refreshes both sides", async () => {
+  const combat = roster();
+  const [, target, guard, scout] = combat.turns;
+  for (let i = 6; i < 50; i++) {
+    const flags = {};
+    const doc = { ...target, id: "c" + i, flags: { "gurps-combat-oracle": flags },
+      getFlag: (_, key) => flags[key] };
+    doc.token = { ...target.token, object: { ...target.token.object, id: "t" + i } };
+    combat.turns.push(doc);
+  }
+  let reads = 0;
+  for (const doc of combat.turns) {
+    const get = doc.getFlag.bind(doc);
+    doc.getFlag = (scope, key) => {
+      if (key.startsWith("grapple_")) reads++;
+      return get(scope, key);
+    };
+  }
+  const rows = dashboardData(combat, true).rows;
+  assert.equal(rows.length, 50);
+  assert.ok(rows[2].details.some(row => row.label === "Held by"));
+  assert.ok(rows[3].details.some(row => row.label === "Holding"));
+  assert.ok(reads <= 4, reads + " hold reads");
+  await scout.unsetFlag("", "grapple_" + guard.id);
+  await guard.setFlag("", "contest", { id: "new", targetId: target.id, score: 11, total: 9, mode: "quick", action: "feint" });
+  const next = dashboardData(combat, true).rows;
+  assert.ok(next[1].alerts.includes("Contest response"));
+  assert.ok(!next[2].details.some(row => row.label === "Held by"));
+  assert.ok(!next[3].details.some(row => row.label === "Holding"));
+});

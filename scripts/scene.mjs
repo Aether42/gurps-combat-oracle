@@ -20,18 +20,44 @@ export function distance(grid, from, to) {
   return number(grid.measurePath(waypoints).distance);
 }
 
-export function sceneTargetRows(tokens, actorToken, grid, units, isGM, dispositions, { includeSelf = false } = {}) {
-  const from = center(actorToken);
-  return tokens.filter(token => (includeSelf || token !== actorToken) && token.actor && token.visible
+// Queued actions and reactions can reference other tokens. Measure them only on demand,
+// and only cache within this selection so movement is visible on the next read.
+class DeferredTarget {
+  #measure;
+  #distance;
+  #units;
+
+  constructor(row, measure, units) {
+    Object.assign(this, row);
+    this.#measure = measure;
+    this.#units = units;
+  }
+
+  get distance() {
+    if (this.#distance === undefined) this.#distance = this.#measure(this.token);
+    return this.#distance;
+  }
+
+  get distanceText() { return formatDistance(this.distance, this.#units); }
+}
+
+export function sceneTargetRows(tokens, actorToken, grid, units, isGM, dispositions, { includeSelf = false, list = true, targetId } = {}) {
+  let from;
+  const measure = token => distance(grid, from ??= center(actorToken), center(token));
+  const rows = tokens.filter(token => (includeSelf || token !== actorToken) && token.actor && token.visible
     && (isGM || !token.document.hidden)).map(token => {
-    const measured = distance(grid, from, center(token));
-    return {
+    const row = {
       id: token.id, token, name: token.name, img: token.document.texture.src,
-      disposition: token.document.disposition, distance: measured,
-      distanceText: formatDistance(measured, units),
+      disposition: token.document.disposition,
       filter: token === actorToken ? "friendly" : dispositions.get(token.document.disposition)
     };
-  }).sort((first, second) => (first.distance ?? Infinity) - (second.distance ?? Infinity)
+    if (!list && token.id !== targetId) return new DeferredTarget(row, measure, units);
+    row.distance = measure(token);
+    row.distanceText = formatDistance(row.distance, units);
+    return row;
+  });
+  if (!list) return rows;
+  return rows.sort((first, second) => (first.distance ?? Infinity) - (second.distance ?? Infinity)
     || first.name.localeCompare(second.name) || first.id.localeCompare(second.id));
 }
 

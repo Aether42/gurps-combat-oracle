@@ -2625,3 +2625,93 @@ test("an interrupted roll restores a warning and requires an explicit decision",
   assert.match(initial.queue.message, /Check chat/);
   assert.match(world.warnings.at(-1), /before retrying/);
 });
+
+test("Basic measures the current target independently of roster size and lists visible tokens on demand", async () => {
+  const { planner, guard, action, combat } = await setup();
+  const grid = canvas.grid;
+  const measure = grid.measurePath;
+  let calls = 0;
+  grid.measurePath = path => { calls++; return measure(path); };
+  for (const n of [10, 25, 50]) {
+    while (canvas.tokens.placeables.length < n - 1) {
+      const x = canvas.tokens.placeables.length + 1;
+      const token = { ...guard, id: "g" + x, document: { ...guard.document, getCenterPoint: () => ({ x, y: 0 }) } };
+      token.document.object = token;
+      canvas.tokens.placeables.push(token);
+      const doc = { id: token.id, token: token.document };
+      combat.turns.push(doc);
+      combat.combatants.contents.push(doc);
+    }
+    calls = 0;
+    const view = await planner._prepareContext();
+    assert.equal(view.target.distance, 1);
+    assert.deepEqual(view.targetPicker.targets, []);
+    assert.ok(calls <= 2, n + " combatants measured " + calls + " distances");
+  }
+  action("jump", { dataset: { id: "target" } });
+  action("filter", { dataset: { id: "all" } });
+  guard.document.hidden = true;
+  const list = (await planner._prepareContext()).targetPicker;
+  assert.equal(list.targets.length, 48);
+  assert.equal(list.targets[0].distance, 2);
+  assert.equal(list.missing, true);
+});
+
+test("Advanced panel choices survive reopening, navigation expands the destination and Basic stays usable", async () => {
+  const world = await setup();
+  const prefs = new Map();
+  const read = localStorage.getItem;
+  localStorage.getItem = key => prefs.get(key) ?? read(key);
+  localStorage.setItem = (key, value) => prefs.set(key, value);
+  const { action, planner } = world;
+  action("toggleView", { dataset: { view: "advanced" } });
+  for (const id of ["options", "queue", "resources"]) action("fold", { dataset: { id } });
+  const folded = await planner._prepareContext();
+  assert.equal(folded.comparison.options, undefined);
+  assert.equal(folded.panels.resources, false);
+  const reopened = new planner.constructor();
+  const basic = await reopened._prepareContext();
+  assert.equal(basic.panels.queue, true);
+  reopened._onRender({ ...basic, target: null, selected: null }, {});
+  const invoke = (key, dataset) => planner.constructor.DEFAULT_OPTIONS.actions[key].call(reopened, {}, { dataset });
+  invoke("toggleView", { view: "advanced" });
+  assert.equal((await reopened._prepareContext()).panels.queue, false);
+  invoke("jump", { id: "options" });
+  const expanded = await reopened._prepareContext();
+  assert.ok(expanded.comparison.options.length);
+  assert.equal(expanded.panels.options, true);
+  assert.equal(expanded.selected.roll.skill, basic.selected.roll.skill);
+  assert.deepEqual(world.calls, []);
+});
+
+test("Basic avoids prompting a completed roll twice or offering movement without a route", async () => {
+  const world = await setup();
+  GURPS.performAction = () => true;
+  await queueControls(world).confirm();
+  const view = await world.planner._prepareContext();
+  const roll = view.buttons.find(button => button.id === "roll");
+  assert.equal(roll.label, "Roll again");
+  assert.ok(!roll.primary);
+  assert.equal(view.primaryEnd, true);
+  assert.equal(view.uiView.showMoveButton, false);
+  assert.ok(!view.blockers.some(row => row.label === "Play move"));
+});
+
+test("scene bursts coalesce and an urgent refresh replaces the scheduled update", async t => {
+  const { planner, hooks } = await setup();
+  const frames = [];
+  const prior = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = callback => frames.push(callback);
+  t.after(() => { globalThis.requestAnimationFrame = prior; });
+  planner.rendered = true;
+  let renders = 0;
+  planner.render = () => renders++;
+  for (let i = 0; i < 50; i++) hooks.sightRefresh();
+  assert.equal(frames.length, 0);
+  hooks.pauseGame();
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(renders, 1);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(frames.length, 0);
+});

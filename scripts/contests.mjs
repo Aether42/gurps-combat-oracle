@@ -73,10 +73,10 @@ function holdResult(model, other, incoming, request) {
 
 // Each participant writes only their own combatant. A fresh request ID
 // invalidates old replies, including those from an earlier Regular attempt.
-export function contestRows(model) {
+export function contestRows(model, sources = model.combat.combatants.contents) {
   const { combatant, combat } = model;
   const rows = [];
-  for (const source of combat.combatants.contents) {
+  for (const source of sources) {
     const request = read(source);
     if (!request?.id) continue;
     const incoming = source !== combatant;

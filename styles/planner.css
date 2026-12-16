@@ -179,6 +179,20 @@
 .gco-fields select { width: 100%; }
 .gco-fields option { background: var(--gco-panel); color: var(--gco-text); }
 .gco-attack-options { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 6px 8px 8px; border: 1px solid var(--gco-edge); border-radius: 7px; }
+.gco-planner button.gco-fold {
+  width: auto;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 5px;
+  border-color: transparent;
+  background: none;
+  color: var(--gco-text);
+  font-weight: 650;
+}
+.gco-planner button.gco-fold:is(:hover, :focus-visible) { border-color: var(--gco-accent); }
+.gco-fold span { color: var(--gco-accent); font-size: 14px; }
+.gco-attack-options:has(.gco-fold[aria-expanded="false"]) { padding-block: 0; }
 .gco-attack-options legend { padding-inline: 4px; font-weight: 650; }
 .gco-option-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 7px; }
 .gco-option-choice { display: flex; align-items: baseline; gap: 4px; }
@@ -341,6 +355,10 @@
 .gco-basic .gco-dock { display: flex; flex-direction: column; gap: 9px; }
 .gco-basic .gco-dock > * { flex: none; }
 .gco-basic .gco-dock > .gco-forecast { order: -1; }
+.gco-basic .gco-execute .gco-primary:enabled { flex: 1 1 auto; min-height: 36px; }
+.gco-basic .gco-execute .gco-action-row { align-items: center; }
+.gco-basic .gco-execute > .gco-link { justify-self: start; }
+.gco-basic .gco-footer:empty { display: none; }
 .gco-basic .gco-dock > .gco-forecast:has(.gco-odds) { border: none; padding: 0; }
 .gco-odds { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .gco-odds > div { display: grid; gap: 1px; }

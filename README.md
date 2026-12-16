@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.32
+## First turn in dev.33
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -20,6 +20,10 @@ Hover over a token and press **T** (or your Foundry targeting shortcut) to set t
 **Target** opens the optional filters and token list. Picking here leaves Foundry’s selection alone until the roll. In **Advanced**, use the buttons above the draft to jump between sections. A check mark means a choice is set. From Basic, **More options → Modifiers**, **Compare** and **Edit queue** open the corresponding Advanced sections.
 
 The top strip shows whose turn it is, whether the game is paused, and where the draft is saved. **Ready** shares your status with the table. You can still edit your draft. The controls at the bottom stay visible as you scroll.
+
+In **Basic**, **Play move** appears after confirmation when you have a plotted path. After a completed attack, the button changes to **Roll again** so you can distinguish a repeat roll from the next step. If a queue is waiting for a shared result, use **Review queued step** to inspect it, skip it or cancel the remaining steps.
+
+In **Advanced**, click the heading to collapse or expand **Resources**, **Action queue** or **Attack options**. The navigation buttons reopen folded sections. GCO remembers these choices and the comparison and spell panels in this browser for your user and world. Folding a section preserves its settings. A refresh during the same turn keeps the visible section in place when possible.
 
 - While waiting, choose a maneuver and target. **Suggested approach** shows a possible position. Choose **Use suggested path** to copy the preview into your draft, or **Plot path** to draw your own. Both leave the token in place.
 - On your turn, choose **Review plan**. Review the target, movement, action, roll forecast and whisper destination. **Keep editing** returns to the draft. **Execute plan** applies the maneuver, sends the configured summary, plays any queued path and starts the action queue or the single planned roll. Damage and **End turn** stay manual.
