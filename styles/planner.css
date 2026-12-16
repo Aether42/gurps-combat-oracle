@@ -268,6 +268,13 @@
 .gco-planner .gco-injury input { width: 76px; }
 .gco-injury .gco-action-row:empty { display: none; }
 .gco-injury .gco-action-row { column-gap: 8px; }
+.gco-checklist, .gco-finish { display: grid; gap: 7px; min-width: 0; }
+.gco-next-check { display: grid; gap: 2px; border-inline-start: 3px solid var(--gco-accent); padding-inline: 8px; }
+.gco-check-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; align-items: center; padding-bottom: 6px; border-bottom: 1px solid var(--gco-edge); }
+.gco-check-row small { grid-column: 1 / -1; }
+.gco-check-row[data-handled] > :not([data-operation]) { color: var(--gco-muted); text-decoration: line-through; }
+.gco-planner :is(.gco-next-check, .gco-finish, .gco-check-row) :is(.gco-link, small, strong) { text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.gco-finish .gco-action-row { justify-content: space-between; }
 .gco-prep-step { display: grid; gap: 6px; border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-actions .gco-prep-step { min-width: 0; overflow-wrap: anywhere; }
 .gco-actions [aria-current="step"] { border-left: 3px solid var(--gco-accent); padding-left: 7px; }
@@ -315,10 +322,10 @@
 .gco-basic .gco-target-toggle:hover :is(strong, .gco-distance, i) { border-color: var(--gco-accent); }
 .gco-basic .gco-quick-move { border: none; padding: 0; }
 .gco-basic .gco-route { grid-template-columns: minmax(0, 1fr); }
-.gco-basic .gco-more { display: flex; align-items: center; gap: 6px; min-height: 36px; background: transparent; color: var(--gco-accent); width: 100%; }
-.gco-basic .gco-more small { margin-inline-start: auto; color: var(--gco-muted); font-size: 11px; }
-.gco-basic .gco-more::after { content: "+"; font-size: 18px; line-height: 1; }
-.gco-basic .gco-more[aria-expanded="true"]::after { content: "−"; }
+.gco-planner .gco-more { display: flex; align-items: center; gap: 6px; min-height: 36px; background: transparent; color: var(--gco-accent); width: 100%; }
+.gco-planner .gco-more small { margin-inline-start: auto; color: var(--gco-muted); font-size: 11px; }
+.gco-planner .gco-more::after { content: "+"; font-size: 18px; line-height: 1; }
+.gco-planner .gco-more[aria-expanded="true"]::after { content: "−"; }
 .gco-basic .gco-tools button { flex: 1 1 auto; color: var(--gco-accent); }
 .gco-basic .gco-dock { display: flex; flex-direction: column; gap: 9px; }
 .gco-basic .gco-dock > * { flex: none; }

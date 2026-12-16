@@ -103,7 +103,7 @@
         {{#if prep}}<p><b>Prep</b> tracks optional checks for this bow across turns. Choose the sheet skills and modifiers your table uses. Mark complete records a table ruling without rolling.</p>{{/if}}
         {{#if spellPlan}}<p><b>Spell</b> tracks consecutive Concentrate plans with the same spell and target. Review costs before rolling. Maintain or dismiss ongoing spells on your turn.</p>{{/if}}
         <p><b>Review plan</b> shows what will happen on your turn. Uncheck Execute automatically to move and act one step at a time.</p>
-        <p><b>End turn</b> advances initiative and clears Ready. It can skip an unfinished plan.</p>
+        <p><b>End turn</b> reviews pending actions before advancing initiative and clearing Ready. In Advanced, open Turn checklist to mark reminders handled for this turn.</p>
         <p><b>Grappling</b> uses {{grapplingRuleset}}. Choose Attack, then Grappling to plan your side of a check. Resolve opposition and effects at the table.</p>
       </aside>
     {{/if}}
@@ -120,6 +120,35 @@
         </button>
       {{/if}}
     </header>
+
+    {{#with checklist}}
+      {{#if ../advanced}}
+        <section class="gco-checklist" data-section="checklist" aria-label="Turn checklist">
+          <button type="button" class="gco-more" data-action="turnReview" data-operation="toggle" data-turn="{{../turn}}" aria-expanded="{{open}}">
+            <b>Turn checklist</b><small>{{#if pending.length}}{{pending.length}} pending{{else}}No pending actions{{/if}}</small>
+          </button>
+          {{#if open}}
+            {{#each rows}}
+              <div class="gco-check-row" {{#if handled}}data-handled="true"{{/if}}>
+                {{#if section}}<button type="button" class="gco-link" data-action="jump" data-id="{{section}}">{{label}} →</button>
+                {{else}}<strong>{{label}}</strong>{{/if}}
+                <button type="button" data-action="turnReview" data-operation="handled" data-key="{{key}}" data-turn="{{../../turn}}" aria-pressed="{{#if handled}}true{{else}}false{{/if}}">{{#if handled}}Restore{{else}}Handled{{/if}}</button>
+                {{#if detail}}<small>{{detail}}</small>{{/if}}
+              </div>
+            {{else}}<small>No tracked actions or effects.</small>{{/each}}
+            {{#if rows}}<small class="gco-muted">Handled silences this reminder for you this turn. Rolls and effects stay unchanged.</small>{{/if}}
+          {{/if}}
+        </section>
+      {{else if next}}
+        {{#unless (eq next.section "injury")}}
+          <div class="gco-next-check" role="status">
+            {{#if next.section}}<button type="button" class="gco-link" data-action="jump" data-id="{{next.section}}">{{next.label}} →</button>
+            {{else}}<strong>{{next.label}}</strong>{{/if}}
+            <small>{{#if next.notice}}{{next.notice}}{{else}}{{next.detail}}{{/if}}</small>
+          </div>
+        {{/unless}}
+      {{/if}}
+    {{/with}}
 
     {{#with injury}}
       <section class="gco-prep gco-injury" data-section="injury" tabindex="-1" aria-label="Injury review" data-key="{{key}}">
@@ -375,14 +404,14 @@
       </section>
     {{/if}}
     {{#if progress.rows}}
-      <dl class="gco-maneuver-progress" aria-label="Maneuver progress">
+      <dl class="gco-maneuver-progress" data-section="progress" tabindex="-1" aria-label="Maneuver progress">
         {{#each progress.rows}}<div><dt>{{label}}</dt><dd>{{value}}</dd></div>{{/each}}
       </dl>
     {{/if}}
     {{#if progress.aimLost}}<p class="gco-missing" role="status">Aim was lost after an active defense.</p>{{/if}}
     {{#if progress.concentrationLost}}<p class="gco-missing" role="status">Concentration was lost after a failed Will−3 check.</p>{{/if}}
     {{#if progress.pending}}
-      <div class="gco-queue-row"><span>Active defense · Will−3 check pending</span>
+      <div class="gco-queue-row" data-section="concentration"><span>Active defense · Will−3 check pending</span>
         <button type="button" data-action="concentrationCheck" {{#unless editing}}disabled{{/unless}}>Roll Will−3</button>
       </div>
     {{/if}}
@@ -877,7 +906,18 @@
 
     </div>
     <div class="gco-dock">
-    {{#if confirming}}
+    {{#if checklist.ending}}
+      <section class="gco-finish" data-section="finish" aria-label="End turn review" tabindex="-1">
+        <strong>Before ending your turn</strong>
+        {{#each checklist.pending}}
+          <button type="button" class="gco-link" data-action="jump" data-id="{{section}}">{{label}}{{#if detail}} · {{detail}}{{/if}} →</button>
+        {{/each}}
+        <div class="gco-action-row">
+          <button type="button" class="gco-primary" data-action="turnReview" data-operation="back" data-turn="{{turn}}">Keep playing</button>
+          <button type="button" data-action="endTurn" data-turn="{{turn}}" data-review="{{checklist.signature}}" {{#unless canEndTurn}}disabled{{/unless}}>End anyway</button>
+        </div>
+      </section>
+    {{else if confirming}}
       <section class="gco-confirm" aria-label="Confirm maneuver">
         <strong>{{actorName}} · {{selected.label}}</strong>
         <div class="gco-summary">{{#each summary}}<p>{{this}}</p>{{/each}}</div>
@@ -958,7 +998,7 @@
       </div>
     {{/if}}
     {{/if}}
-    <section class="gco-execute" aria-label="Execute plan">
+    <section class="gco-execute" data-section="execute" aria-label="Execute plan">
       <div class="gco-action-row">
         {{#if damageReview}}
           <button class="gco-primary" type="button" data-action="resolveDamage" data-operation="roll" data-id="{{damageReview.id}}" {{#if damageReview.reason}}disabled{{else}}{{#unless canExecute}}disabled{{/unless}}{{/if}}>Roll damage</button>
@@ -983,8 +1023,8 @@
         {{#each buttons}}{{#if visible}}
           <button type="button" class="{{#if primary}}gco-primary{{/if}}" data-action="{{dataAction}}" data-id="{{id}}" {{#if reason}}title="{{reason}}"{{/if}} {{#if disabled}}disabled{{/if}}>{{label}}</button>
         {{/if}}{{/each}}
-        {{#if confirmed}}<button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>{{/if}}
         {{/if}}
+        {{#if confirmed}}<button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>{{/if}}
       </div>
       {{#if maintenanceDue}}<button type="button" class="gco-link" data-action="jump" data-id="ongoing">Review maintenance</button>{{/if}}
       {{#if executionHint}}<p class="gco-muted" role="status">{{executionHint}}</p>{{/if}}

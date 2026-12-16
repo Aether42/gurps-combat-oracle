@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.28
+## First turn in dev.29
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -26,6 +26,16 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 - For step-by-step play, uncheck **Execute automatically** and choose **Confirm maneuver**. GCO remembers your choice on confirmation. You can also change **Execute plans automatically** in the module settings. While paused, confirmation only applies the maneuver and sends the summary. Resume and use the action buttons to continue.
 - Read **roll success** as the chance of passing the attack roll. For the chance of landing a hit after defense, open **Advanced → Attack comparison** and choose a defense. An unknown score leaves the landing odds blank. **No active defense** explicitly assumes no defense.
 - Before confirmation, the forecast names the position it uses. After confirmation, the action bar uses the token’s current position. Review the skill breakdown and check **Resources** before adjusting FP yourself.
+
+### Turn checklist
+
+On your turn, **Basic** highlights one pending decision above the maneuver menu. Select the reminder to reach its controls. Injury checks already have their own card. With no pending work or upcoming effect expiration, Basic adds nothing to the planner.
+
+Open **Advanced → Turn checklist** to review checks, movement, remaining rolls, spell upkeep, maneuver progress, active grapples and timed effects together. **Handled** silences a reminder locally for the current turn. **Restore** brings it back. Neither changes a condition, pays a cost, completes a roll or updates another player's checklist. Use the original controls to record a shared result.
+
+The checklist uses GCO records and the Game Aid effects available on your actor. It can show modifier text and remaining time when the source provides them. Initiative estimates use the current turn order. Foundry and the Game Aid still manage expiration. Rolls made outside GCO may need to be marked handled.
+
+**End turn** advances immediately when there is no outstanding work. Otherwise, choose an item to return to its controls, choose **Keep playing** to close the review or choose **End anyway** to advance without resolving the listed work. Changing initiative directly in Foundry bypasses this review.
 
 ### Guided damage
 
@@ -168,7 +178,7 @@ The forecast starts with sheet skill and lists the adjustments before the final 
 - The forecast includes the current Modifier Bucket. When automatic tagged modifiers are enabled, GCO skips old tagged bucket entries and previews matching actor, item and observable target effects, including shock, posture, size, Aim and Evaluate. Unobservable target effects can still affect the Game Aid roll. With automatic tags off, use the bucket or the manual field for these effects.
 - GCO sends hit location, planned skill adjustments and any missing maneuver or range adjustment. The Game Aid supplies its own tagged modifiers and asks for shots on multi-shot attacks. Choose the forecast shot count in that prompt. Damage bonuses, defense penalties and FP are separate from this attack roll.
 - Example using skill 14, Telegraphic Attack (+4), a visibility bucket entry (−2) and a manual adjustment (−1) gives skill 15. GCO sends +3. The Game Aid already has the −2. Cancel the dialog and retry to check that the original bucket entry remains and the +3 appears once.
-- **End turn** advances initiative, even if you skip confirmation. A failed advance keeps the current turn available for another attempt.
+- **End turn** lets you review outstanding actions before advancing initiative, even if you skip confirmation. A failed advance keeps the current turn available for another attempt.
 
 ## When execution stops
 

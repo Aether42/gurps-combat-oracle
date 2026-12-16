@@ -1154,6 +1154,12 @@ test("a saved option follows the player from Basic through confirmation and init
   assert.equal(active.buttons.find(button => button.primary).id, "roll");
   const button = { dataset: { turn: initial.turn } };
   await Promise.all([action("endTurn", button), action("endTurn", button)]);
+  assert.equal(combat.turn, 0);
+  const { checklist } = await planner._prepareContext();
+  assert.ok(checklist.ending);
+  assert.equal(checklist.pending[0].label, "Roll attack");
+  button.dataset.review = checklist.signature;
+  await Promise.all([action("endTurn", button), action("endTurn", button)]);
   assert.equal(combat.turn, 1);
   assert.equal(ready(), false);
   guard.visible = false;
@@ -2057,6 +2063,130 @@ test("Native shock queue is checked again before writing, and never stacks a sec
   await add();
   assert.deepEqual(queue, ["shock3"]);
   assert.equal(await w.view(), undefined);
+});
+
+test("quiet turns advance directly and off-turn drafts have no turn checklist", async () => {
+  const w = await setup();
+  assert.equal(w.initial.checklist.next, undefined);
+  assert.deepEqual(w.initial.checklist.rows, []);
+  await w.action("endTurn", { dataset: { turn: w.initial.turn } });
+  assert.equal(w.combat.turn, 1);
+  assert.equal((await w.planner._prepareContext()).checklist, null);
+});
+
+test("end review rechecks pending work, cancels safely and never advances a stale turn", async () => {
+  const w = await injured();
+  w.hp(4);
+  const turn = w.initial.turn;
+  const view = async () => (await w.planner._prepareContext()).checklist;
+  const end = review => w.action("endTurn", { dataset: { turn, review } });
+  await end();
+  const first = await view();
+  assert.equal(first.next.section, "injury");
+  w.action("turnReview", { dataset: { turn, operation: "back" } });
+  assert.ok(!(await view()).ending);
+  await end(first.signature);
+  assert.equal(w.combat.turn, 0);
+  await end();
+  w.hp(3);
+  await end(first.signature);
+  assert.equal(w.combat.turn, 0);
+  assert.equal(w.ready(), true);
+  const latest = await view();
+  assert.notEqual(latest.signature, first.signature);
+  w.combat.round++;
+  await end(latest.signature);
+  assert.equal(w.combat.turn, 0);
+  assert.ok(!(await view()).ending);
+  assert.deepEqual(w.effects, []);
+});
+
+test("Advanced reminder overrides are local, reversible, independent of view and limited to one turn", async () => {
+  const w = await injured();
+  w.actor.statuses.add("stun");
+  const turn = w.initial.turn;
+  const list = async () => (await w.planner._prepareContext()).checklist;
+  const toggle = () => w.action("toggleView", {});
+  const key = (await list()).next.key;
+  const change = () => w.action("turnReview", { dataset: { operation: "handled", turn, key } });
+  change();
+  assert.equal((await list()).pending.length, 1);
+  toggle();
+  change();
+  assert.equal((await list()).pending.length, 0);
+  assert.equal((await w.view()).check, "recovery");
+  change();
+  assert.equal((await list()).next.key, key);
+  change();
+  toggle();
+  assert.equal((await list()).next, undefined);
+  w.combat.round++;
+  assert.equal((await list()).pending.length, 1);
+  assert.deepEqual(w.effects, []);
+  assert.deepEqual(w.calls, []);
+});
+
+test("preparation and damage reviews stop prompting after their actual actions finish", async () => {
+  const bow = await setupBow([true, true]);
+  assert.equal((await bow.planner._prepareContext()).checklist.next.section, "prep");
+  await queueControls(bow).confirm();
+  assert.equal((await bow.planner._prepareContext()).checklist.next, undefined);
+  const w = await spending();
+  const { review, resolve } = guide(w);
+  await w.confirm();
+  assert.equal((await w.planner._prepareContext()).checklist.next.label, "Resolve damage");
+  await resolve((await review()).id, "skip");
+  assert.deepEqual((await w.planner._prepareContext()).checklist.pending, []);
+});
+
+test("checklist distinguishes casting progress from ready rolls and due maintenance", async () => {
+  const w = await setupCaster("auto", { casttime: "2 seconds" });
+  await w.confirm();
+  assert.equal((await w.view()).checklist.pending.length, 0);
+  w.combat.round++;
+  await w.confirm();
+  assert.equal((await w.view()).checklist.next.section, "spell");
+  await w.cast();
+  assert.equal((await w.view()).checklist.pending.length, 0);
+  w.combat.round += 2;
+  const due = await w.view();
+  assert.equal(due.checklist.next.section, "ongoing");
+  assert.match(due.checklist.next.detail, /Maintenance due/);
+  await w.manage(due);
+  assert.equal((await w.view()).checklist.pending.length, 0);
+});
+
+test("checklist tracks progress and temporary modifier sources without changing native effects", async () => {
+  const w = await setup();
+  const actor = w.token.actor;
+  actor.effects = [
+    { name: "Blessing", id: "buff", duration: { rounds: 1, startRound: 1, startTurn: 0 },
+      changes: [{ key: "system.conditions.usermods", value: "+1 skill" }] },
+    { name: "Disabled", disabled: true, statuses: new Set(["shock1"]) },
+    { name: "Old encounter", duration: { combat: "old", turns: 1, startRound: 1 } }
+  ];
+  w.token.document.getFlag = (scope, key) => key === "tokenActions"
+    ? { evaluateTurns: 2, currentAim: { a: { aimBonus: 3 } } } : null;
+  const { checklist } = await w.planner._prepareContext();
+  assert.deepEqual(checklist.rows.map(row => row.label), ["Aim", "Evaluate", "Blessing"]);
+  assert.equal(checklist.next.label, "Blessing");
+  assert.match(checklist.next.detail, /\+1 skill/);
+  assert.equal(checklist.pending.length, 0);
+  assert.equal(actor.effects[0].duration.rounds, 1);
+  game.time = { worldTime: 101 };
+  actor.effects = [{ name: "Ward", duration: { startTime: 100, seconds: 5 } }];
+  const timed = (await w.planner._prepareContext()).checklist;
+  assert.equal(timed.rows.at(-1).detail, "4 s left");
+  assert.equal(timed.pending.length, 0);
+});
+
+test("pending concentration takes priority over a queued route and planned rolls", async () => {
+  const w = await setup(queued);
+  w.token.actor.system.conditions.maneuver = "concentrate";
+  w.token.document.getFlag = (scope, key) => key === "concentrationCheck" ? { combat: "combat", id: "a" } : null;
+  queueControls(w).change("add");
+  const { checklist } = await w.planner._prepareContext();
+  assert.deepEqual(checklist.pending.map(row => row.section), ["concentration", "move", "queue"]);
 });
 
 test("Basic keeps the forecast, saved modifiers and queue while reducing routine controls", async () => {

@@ -1,3 +1,4 @@
+import { effectRows, turnChecklist } from "./turn-checklist.mjs";
 import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { activeSpells, castingPlan, readCasting, spellCost, spellKey } from "./spellcasting.mjs";
@@ -471,7 +472,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       resolveDamage: TurnPlanner.#resolveDamage,
       maneuverAction: TurnPlanner.#runManeuverAction,
       concentrationCheck: TurnPlanner.#concentrationCheck,
-      endTurn: TurnPlanner.#endTurn
+      endTurn: TurnPlanner.#endTurn,
+      turnReview: TurnPlanner.#turnReview
     }
   };
 
@@ -482,6 +484,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
   #drafts = new Drafts();
   #advanced = false;
   #expandedPlan = null;
+  #reviewTurn = null;
+  #turnOverrides = new Map();
+  #checklistOpen = null;
+  #displayedTurn = null;
   #helpOpen = false;
   #focusSection = null;
   #spellsOpen = true;
@@ -635,6 +641,47 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     void this.render();
   }
 
+  #markRolled({ key, turn }, action = "roll") {
+    const applied = this.#applied.get(key);
+    if (applied?.turn === turn) applied.rolled.add(action);
+  }
+
+  #turnFacts(model) {
+    const { key, token, combat, draft, turn } = model;
+    const confirmed = Boolean(this.#confirmedManeuver(model));
+    const run = this.#runs.get(key);
+    const applied = this.#applied.get(key);
+    const grapple = currentGrapple(model);
+    const spells = model.pickSpellTarget ? getSpells(token.actor) : [];
+    const spell = spells.find(item => item.id === draft.spellId);
+    const attackEntries = getAttacks(token.actor);
+    const attack = grapple ? null : draftAttack(model, attackEntries);
+    const actions = grapple ? [{ id: "roll", label: grapple.label }] : maneuverActions(draft.maneuver);
+    const outstanding = confirmed ? actions.filter(item => ["roll", "feint"].includes(item.id) && !applied.rolled.has(item.id)) : [];
+    return {
+      confirmed, outstanding, grapple, run: confirmed && run?.turn === turn ? run : null,
+      damage: confirmed && applied?.guided && this.#damageReview(model),
+      moved: this.#movement.get(key)?.turn === turn, prep: bowPlan(model, attack),
+      rolled: confirmed && applied.rolled.has("roll"), spells, spell, attackEntries, attack,
+      casting: spell && castingPlan(model, spell, confirmed),
+      ongoing: activeSpells(model), holds: grappleState(model, game.user.isGM),
+      contests: contestRows(model), defenseRequest: defenseView(model, this.#defenseEdits.get(key)),
+      progress: maneuverProgress(combat, token, token.actor.system.conditions?.maneuver),
+      concentrationId: pendingConcentration(combat, token)?.id,
+      injury: injuryView(model, this.#advanced), effects: this.#onTurn(model) ? effectRows(token.actor, combat) : []
+    };
+  }
+
+  #checklist(model, facts = this.#turnFacts(model)) {
+    const saved = this.#turnOverrides.get(model.key);
+    const list = turnChecklist(model, facts, saved?.turn === model.turn ? saved.handled : undefined);
+    if (list) {
+      list.open = this.#checklistOpen === model.turn;
+      list.ending = this.#reviewTurn === model.turn && list.pending.length > 0;
+    }
+    return list;
+  }
+
   async _prepareContext() {
     const model = this.#selection();
     if (!model.key) {
@@ -656,11 +703,12 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const maneuvers = getManeuvers();
     const maneuver = maneuvers.find(entry => entry.id === draft.maneuver)
       ?? { id: draft.maneuver, label: maneuverLabel(draft.maneuver), unavailable: true };
-    const grapple = currentGrapple(model);
+    const facts = this.#turnFacts(model);
+    const { grapple, contests, defenseRequest, run, moved, confirmed, prep, injury } = facts;
+    const checklist = this.#checklist(model, facts);
     const attackPlan = !grapple && isAttackManeuver(maneuver.id);
     const targetPlan = usesTargetPicker(maneuver.id);
-    const attackEntries = getAttacks(token.actor);
-    const attack = grapple ? null : draftAttack(model, attackEntries);
+    const { attackEntries, attack, spells, spell } = facts;
     const attackChoices = draft.attackChoices;
     const effects = grapple ? {} : attackOptionEffects(token.actor, attack, draft.maneuver, attackChoices);
     const locations = getHitLocations(target?.token.actor);
@@ -683,19 +731,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         }
       }
     }
-    const confirmed = Boolean(activeManeuver);
-    const contests = contestRows(model);
-    const defenseRequest = defenseView(model, this.#defenseEdits.get(key));
-    const run = this.#runs.get(key);
     const maneuverEditing = !this.#busy && !confirmed;
     const movement = this.#movement.get(key);
-    const moved = movement?.turn === turn;
     const options = choices(maneuvers, draft.maneuver);
     if (maneuver.unavailable) options.push({ ...maneuver, selected: true });
     const selected = planOption(maneuver, model, attack, location, activeManeuver, moved, effects);
-    const queue = queueView(model, run?.turn === turn && confirmed ? run : null, contests, effects, selected.queued);
+    const queue = queueView(model, run, contests, effects, selected.queued);
     const guided = confirmed ? this.#applied.get(key)?.guided : game.settings.get(MODULE_ID, "guidedDamage") === true;
-    const review = confirmed && guided && this.#damageReview(model);
+    const review = facts.damage;
     const damageReview = review && { id: review.hit.id, label: review.hit.step.label,
       location: review.hit.step.locationId, target: review.live.target?.name ?? "Unavailable",
       formula: review.hit.formula, bonus: review.hit.bonus > 0 ? `+${review.hit.bonus}` : review.hit.bonus,
@@ -707,7 +750,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const block = this.#executionBlock(model);
     const canExecute = !block;
     const actual = forecast(model, attack, location, draft.maneuver, target?.distance, effects);
-    const prep = bowPlan(model, attack);
     const costs = attackPlan && attack ? expenditure(model, attack, effects) : null;
     const planned = queue.rows.length && (!queue.active || queue.pending)
       ? queue.rows.map(row => row.resources).filter(Boolean) : costs ? [costs] : [];
@@ -728,8 +770,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     if (prep?.next) prep.reason = block || this.#prepReason(model, prep.next);
     const rollReason = resourceReason(costs) || (prep?.next ? `Complete ${prep.next.label} first.`
       : requestReason(model) || this.#rollReason(model, attack, actual));
-    const spells = maneuver.id === CONCENTRATE ? getSpells(token.actor) : [];
-    const spell = spells.find(entry => entry.id === draft.spellId);
     const filter = pickSpellTarget ? draft.spellFilter || (spell?.healing ? "friendly" : "all") : draft.filter;
     const targetId = pickSpellTarget ? draft.spellTargetId : draft.targetId;
     const targetPicker = (targetPlan || pickSpellTarget) ? {
@@ -770,14 +810,14 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     const spellPlan = maneuver.id === CONCENTRATE
       ? { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id), targetPicker } : null;
-    const ongoing = activeSpells(model).map(item => {
+    const ongoing = facts.ongoing.map(item => {
       const plan = spellCost(token.actor, item.label, item.maintain);
       return { ...item, trackable: item.maintain != null, warning: item.dueNow && plan.warning,
         canPay: this.#canAct(model) && item.dueNow && !resourceReason(plan) };
     });
     if (spell && this.#spellsOpen) {
       spellPlan.id = spell.id;
-      spellPlan.casting = castingPlan(model, spell, confirmed);
+      spellPlan.casting = facts.casting;
       spellPlan.mode = RESOURCE_MODES[mode];
       spellPlan.term = term(spell.label, "spell", spell.originalName);
       spellPlan.details = spell.details;
@@ -863,7 +903,6 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       grapple.references = grapple.topics.map(label => term(label, "grapple"));
       grapple.lookup = grlActive;
     }
-    const injury = injuryView(model, this.#advanced);
     if (injury) {
       injury.enabled = this.#canRollDefense(model) && !this.#confirmation;
       if (this.#advanced) injury.references = ["Shock", "Major Wounds", "Knockdown and Stunning", "Consciousness"].map(label => term(label, "term"));
@@ -1005,7 +1044,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       key, turn, guided, damageReview, advanced, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
-      holds: grappleState(model, game.user.isGM),
+      checklist, holds: facts.holds,
       contests, contestEditing: this.#canRollDefense(model), request,
       defenseRequest, requestDefense: draft.requestDefense, defenseHint: attackPlan && requestReason(model),
       queue: showQueue && queue, canExecute,
@@ -1015,7 +1054,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       holdEditing: !this.#busy && !this.#savingHold,
       suggestion: suggestion && JSON.stringify(suggestion),
       current, draftRule, attackRule, locationRule, attackPlan, rules,
-      progress: maneuverProgress(combat, token, currentManeuver),
+      progress: facts.progress,
       showReadiness: combatant.hasPlayerOwner, ready, phase, summary, recipient, details,
       saveStatus: this.#drafts.status(key), executionHint, canMove, canEndTurn,
       primaryEnd: confirmed && !canMove && !draftActions.length && !selected.queued,
@@ -1063,6 +1102,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#drawQueue();
     this.#targetHighlight.show(context.target?.token);
     const part = this.element.querySelector(".gco-planner");
+    if (context.checklist?.next && this.#displayedTurn !== context.turn && !this.#focusSection) {
+      const body = part.querySelector(".gco-body");
+      if (body) body.scrollTop = 0;
+    }
+    this.#displayedTurn = context.turn;
     if (this.#focusSection) {
       const section = part.querySelector(`[data-section="${this.#focusSection}"]`);
       this.#focusSection = null;
@@ -1228,6 +1272,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const model = this.#selection();
     if (!model.key || model.key !== this.#renderedKey) return;
     const id = button.dataset.id;
+    this.#reviewTurn = null;
     this.#helpOpen = id === "help" && !this.#helpOpen;
     this.#focusSection = id === "help" && !this.#helpOpen ? "plan" : id;
     if (id === "target") this.#pickerKey = model.pickerKey;
@@ -1517,7 +1562,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         : await contestAction(live, button.dataset, score);
       if (!saved) ui.notifications.warn("Contest changed or unavailable. Review the current participants and rolls.");
       else if (operation !== "close" && this.#selection().key === initial.key) this.#focusSection = "contests";
-      if (saved && starting) return initial.combatant.getFlag(MODULE_ID, "contest")?.series;
+      if (saved && starting) {
+        this.#markRolled(initial, isGrappling(initial.draft) ? "roll" : "feint");
+        return initial.combatant.getFlag(MODULE_ID, "contest")?.series;
+      }
     } catch (error) {
       console.error("GURPS Combat Oracle | Contest update failed", error);
       ui.notifications.warn("Could not save the contest. Check combatant permissions and try again.");
@@ -1744,7 +1792,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!armedWait) throw new Error("Wait could not be saved");
         this.#drafts.update(model.key, { armedWait });
       }
-      this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver,
+      this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver, rolled: new Set(),
         guided: game.settings.get(MODULE_ID, "guidedDamage") === true });
       this.#hits.delete(model.key);
       const { casting } = model.draft;
@@ -1872,6 +1920,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       const completion = { rolled: false };
       const success = await performAttack(GURPS, { ...roll, [ROLL_CHECK]: completion, blindroll: rollIsBlind(event),
         desc: `GCO · ${label}`, mod: modifier ? String(modifier) : undefined }, model.token.actor, event);
+      if (success === true || completion.rolled) this.#markRolled(model);
       return success === true ? "success" : completion.rolled ? "failure" : null;
     } catch (error) {
       console.error("GURPS Combat Oracle | Grappling check failed", error);
@@ -2237,7 +2286,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         isSpellOnly: spell, isSkillOnly: !spell, desc: spell ? undefined : "Feint"
       };
       if (spell) await this.#castSpell(model, special.spell, roll, event);
-      else await GURPS.performAction({ ...roll, blindroll: rollIsBlind(event) }, actor, event);
+      else {
+        const completion = { rolled: false };
+        const result = await GURPS.performAction({ ...roll, [ROLL_CHECK]: completion, blindroll: rollIsBlind(event) }, actor, event);
+        if (action.id === "feint" && (result === true || completion.rolled)) this.#markRolled(model, "feint");
+      }
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver action failed", error);
       ui.notifications?.error("The Game Aid could not complete this maneuver action.");
@@ -2548,6 +2601,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const result = GURPS.lastTargetedRolls?.[token.id];
         const rolled = result && result !== previous && result.fromUser === game.user.id && result.thing === attack.name;
         if (success === true || rolled || completion.rolled) {
+          if (!claim) this.#markRolled(model);
           this.#hits.delete(model.key);
           await this.#recordCosts(model, resources, mode);
           if (prep?.enabled) this.#drafts.update(model.key, updatePreparation(model.draft, prep, prep.steps[0].id, {}));
@@ -2591,9 +2645,33 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
   }
 
+  static #turnReview(_event, button) {
+    const model = this.#selection();
+    if (!model.key || model.key !== this.#renderedKey || model.turn !== button.dataset.turn || !this.#onTurn(model)) return;
+    const { operation, key } = button.dataset;
+    this.#reviewTurn = null;
+    if (operation === "toggle") this.#checklistOpen = this.#checklistOpen === model.turn ? null : model.turn;
+    if (operation === "handled" && this.#advanced && this.#checklist(model)?.rows.some(row => row.key === key)) {
+      const prior = this.#turnOverrides.get(model.key);
+      const handled = prior?.turn === model.turn ? prior.handled : new Set();
+      if (!handled.delete(key)) handled.add(key);
+      this.#turnOverrides.set(model.key, { turn: model.turn, handled });
+    }
+    void this.render();
+  }
+
   static async #endTurn(_event, button) {
     const model = this.#selection();
-    if (model.turn !== button.dataset.turn || !this.#canEndTurn(model)) return;
+    if (model.key !== this.#renderedKey || model.turn !== button.dataset.turn || !this.#canEndTurn(model)) return;
+    const list = this.#checklist(model);
+    if (button.dataset.review && !list.ending) return;
+    if (list.pending.length && (!list.ending || button.dataset.review !== list.signature)) {
+      this.#reviewTurn = model.turn;
+      this.#focusSection = "finish";
+      void this.render();
+      return;
+    }
+    this.#reviewTurn = null;
     this.#confirmation = null;
     this.#stopPlot();
     this.#busy = "Ending turn…";
