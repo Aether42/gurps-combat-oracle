@@ -1,3 +1,7 @@
+{{#*inline "injuryButton"}}
+  <button type="button" data-action="injury" data-operation="{{op}}" data-key="{{key}}" {{#if primary}}class="gco-primary"{{/if}} {{#unless enabled}}disabled{{/unless}}>{{text}}</button>
+{{/inline}}
+
 {{#*inline "gcoTerm"}}
   {{#if id}}<button type="button" class="gco-rule-term" data-action="showRule" data-rule="{{id}}" aria-controls="gco-rule-results" title="Look up {{label}}">{{label}}</button>{{else}}{{label}}{{/if}}
 {{/inline}}
@@ -116,6 +120,53 @@
         </button>
       {{/if}}
     </header>
+
+    {{#with injury}}
+      <section class="gco-prep gco-injury" data-section="injury" tabindex="-1" aria-label="Injury review" data-key="{{key}}">
+        <div class="gco-queue-row"><h3>{{title}}</h3><strong>{{hp}} / {{max}} HP</strong></div>
+        {{#if hit}}
+          <div>{{loss}} HP lost{{#if hit.shock}} · Shock −{{hit.shock}}{{/if}}{{#if more}} · {{more}} more pending{{/if}}</div>
+          {{#if shockStatus}}<small>Game Aid shock −{{shockStatus}} active or queued. Review any difference there.</small>{{/if}}
+        {{/if}}
+        {{#if danger}}<small class="gco-missing">Check survival with the GM first.</small>{{/if}}
+        <small>{{hint}}</small>
+        {{#if advanced}}
+          <small class="gco-muted">{{setting}} · Basic Set pp. 419–420, 423</small>
+          {{#if hit}}<small>{{hit.before}} → {{hit.after}} HP · Major if over {{threshold}} in one hit. Shock per {{divisor}} lost, up to −4. Check for combined hits and exceptions.</small>{{/if}}
+          {{#if low}}<small>Consciousness −1 per full multiple of HP below zero.</small>{{/if}}
+          <small>{{#each references}}{{#unless @first}} · {{/unless}}{{> gcoTerm}}{{/each}}</small>
+          {{#if canCheck}}
+            {{#unless check}}<small>Optional knockdown check for a special hit.</small>{{/unless}}
+            <label>Total HT modifier <input type="number" name="injuryModifier" min="-99" max="99" step="1" required value="{{penalty}}"></label>
+            <small>Include location and traits. Leave out modifiers already in the Game Aid.</small>
+          {{/if}}
+        {{/if}}
+        {{#if canCheck}}
+          <div class="gco-action-row">
+            {{> injuryButton op="roll" text=rollLabel primary=true}}
+            {{#if advanced}}
+              {{> injuryButton op="pass" text="Pass"}}
+              {{> injuryButton op="fail" text="Fail"}}
+              {{> injuryButton op="out" text="Unconscious"}}
+            {{else}}<button type="button" class="gco-link" data-action="jump" data-view="advanced" data-id="injury">Adjust or record</button>{{/if}}
+          </div>
+        {{/if}}
+        <div class="gco-action-row">
+          {{#if hit.failed}}{{> injuryButton op="apply" text="Apply stun and prone" primary=true}}{{/if}}
+          {{#if clearStun}}{{> injuryButton op="clear" text="Clear stun" primary=true}}{{/if}}
+          {{#if marked}}{{> injuryButton op="wake" text="Mark conscious"}}{{/if}}
+          {{#if canQueue}}{{> injuryButton op="shock" text="Queue shock for next turn"}}{{/if}}
+          {{#if hit}}{{> injuryButton op="dismiss" text="Dismiss injury"}}
+          {{else if check}}{{> injuryButton op="skip" text="Handled this turn"}}{{/if}}
+        </div>
+        {{#if advanced}}
+          <div class="gco-action-row">
+            {{#if stunned}}{{#unless clearStun}}{{> injuryButton op="recover" text="Remove physical stun"}}{{/unless}}{{else}}{{> injuryButton op="stun" text="Apply physical stun"}}{{/if}}
+            {{#unless prone}}{{> injuryButton op="prone" text="Set prone"}}{{/unless}}
+          </div>
+        {{/if}}
+      </section>
+    {{/with}}
 
     {{#with waiting}}
       <section class="gco-grapple gco-wait" data-section="reaction" aria-label="Prepared reaction" tabindex="-1">

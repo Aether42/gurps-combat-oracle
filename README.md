@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.27
+## First turn in dev.28
 
 **Basic** keeps the maneuver, target, attack, hit location and roll chance together. Open **More options** for grappling, defense requests, preparation and links to the full editors. Costs, tracked readiness, warnings and queued steps appear when relevant. For spells, use **Adjust time, costs and modifiers**. Switching views keeps your draft. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Review plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -35,6 +35,25 @@ The top strip shows whose turn it is, whether the game is paused, and where the 
 2. Check the original attack, target, hit location and damage. Choose **Roll damage** to send the roll to the Game Aid or **Skip damage** to keep the hit and handle damage separately. Canceling the dialog keeps the review open. Check chat before retrying. If the target or sheet entry becomes unavailable, resolve manually and skip.
 3. The Game Aid handles damage cards and injury application. For supported formulas GCO includes the displayed damage adjustment once. Check the modifier bucket for duplicates. A location specified by the sheet formula takes precedence. Handle complex formulas, half damage, critical effects and multiple hits at the table. Blind results are for the GM to resolve.
 4. Choose **Next** or **Resume** for remaining steps. **Defended** follows the failure branch. Rolling or skipping damage follows the success branch. Damage never repeats the attack or its resource deductions. The review stays local to the current turn and browser session.
+
+### Injury assistance
+
+After applying injury in the Game Aid, open **Combat Oracle** for the affected combatant. The review appears above **Maneuver** and works off turn. GCO uses HP changes in a started encounter. It never deducts HP or rolls a check just because HP changed.
+
+The GM chooses **Game Settings → Configure Settings → GURPS Combat Oracle → Injury assistance**.
+
+| Mode | Behavior |
+| --- | --- |
+| Manual | Disable injury capture and hide prompts. Existing pending reviews stay saved. |
+| Assisted (default) | Offer the next check, then let the player apply prone and physical stun or clear stun on recovery. |
+| Automatic | Also apply missing prone and physical stun on an ordinary failed knockdown check and clear physical stun on successful recovery. This includes results recorded in Advanced. |
+
+1. **Review the HP loss.** Each HP reduction counts as a separate possible hit. More than half maximum HP prompts a major wound check. A sheet edit can also trigger review. Choose **Dismiss injury** for a correction, combined damage resolved at the table or a hit already handled in the Game Aid. Dismissing leaves HP and conditions alone.
+2. **Check knockdown and shock.** Choose **Roll HT**, or use **Adjust or record** for a signed HT modifier or a table ruling. Advanced also allows a special knockdown check on smaller injuries. The HP update does not identify location, traits or individual hits within one change. Verify these with the GM. Use public rolls for GCO checks and review the Game Aid modifier bucket first.
+3. **Queue shock for next turn** sends the estimate to the Game Aid. This always requires a click. Use it in the round of the hit before the affected combatant starts their next turn. GCO leaves active or scheduled shock alone. Handle cumulative shock or a different amount in the Game Aid.
+4. **Review consciousness and recovery** on the affected turn. At 0 HP or below, check before acting or mark the check handled when exempt. Physical stun recovery belongs at the end of a Do Nothing turn. A failed recovery is prompted again next round. GCO tracks unconsciousness as an encounter reminder. The GM handles survival, severe consequences and waking at the table. **Mark conscious** clears the GCO reminder.
+
+Combatants' owners and the GM share pending checks through actor flags. Coordinate who rolls. A new hit or turn change during a roll can leave it pending for manual review. The planner does not enforce a maneuver or block initiative. See Basic Set pp. 419–420 and 423 and the [official combat cards](https://www.sjgames.com/ill/img/retailerimages/Munchkin%20OTD/Game%20Support/GURPS/GURPS_Fourth_Edition_Combat_Cards.pdf).
 
 ### Resources and expenditure
 

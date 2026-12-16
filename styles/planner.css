@@ -263,6 +263,11 @@
 .gco-points input { width: 60px; text-align: center; }
 .gco-grapple-links { border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-prep { display: grid; gap: 8px; min-width: 0; padding: 9px; border: 1px solid var(--gco-edge); border-radius: 7px; }
+.gco-injury { border-inline-start: 3px solid var(--gco-accent); background: var(--gco-panel); }
+.gco-injury label { display: flex; align-items: center; justify-content: space-between; }
+.gco-planner .gco-injury input { width: 76px; }
+.gco-injury .gco-action-row:empty { display: none; }
+.gco-injury .gco-action-row { column-gap: 8px; }
 .gco-prep-step { display: grid; gap: 6px; border-top: 1px solid var(--gco-edge); padding-top: 7px; }
 .gco-actions .gco-prep-step { min-width: 0; overflow-wrap: anywhere; }
 .gco-actions [aria-current="step"] { border-left: 3px solid var(--gco-accent); padding-left: 7px; }

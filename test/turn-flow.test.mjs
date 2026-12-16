@@ -1805,6 +1805,260 @@ test("a suggested approach never moves a token or rolls from a hypothetical endp
   assert.match((await planner._prepareContext()).executionHint, /Plot path/);
 });
 
+async function injured(setting = "assisted") {
+  const w = await setup({ targetId: "guard" });
+  const { token, combat, hooks, action, planner } = w;
+  const actor = token.actor;
+  const effects = [], flags = {}, notices = [];
+  const scope = "gurps-combat-oracle";
+  const read = game.settings.get;
+  game.settings.get = (s, k) => k === "injuryMode" ? setting : read(s, k);
+  actor.system.HP = { max: 10, value: 10 };
+  actor.statuses = new Set();
+  actor.toggleStatusEffect = async (status, { active }) => {
+    effects.push([status, active]);
+    if (active) actor.statuses.add(status);
+    else actor.statuses.delete(status);
+  };
+  const set = (object, path, value) => {
+    const parts = path.split(".");
+    const last = parts.pop();
+    for (const part of parts) object = object[part] ??= {};
+    if (last.startsWith("-=")) delete object[last.slice(2)];
+    else object[last] = value;
+  };
+  let seq = 0;
+  Object.assign(foundry.utils, { randomID: () => "event" + ++seq, setProperty: set, escapeHTML: s => s });
+  ui.notifications.info = message => notices.push(message);
+  actor.getFlag = (s, k) => flags[s]?.[k];
+  actor.update = async changes => {
+    for (const [path, value] of Object.entries(changes)) {
+      assert.ok(path.startsWith("flags." + scope + ".aftermath."));
+      set({ flags }, path, value);
+    }
+    hooks.updateActor(actor, changes);
+  };
+  const hp = value => {
+    const changes = { system: { HP: { value } } };
+    hooks.preUpdateActor(actor, changes);
+    actor.system.HP.value = value;
+    const hits = changes.flags?.[scope]?.aftermath.hits;
+    for (const [key, hit] of Object.entries(hits ?? {})) set(flags, scope + ".aftermath.hits." + key, hit);
+    hooks.updateActor(actor, changes);
+  };
+  const view = async () => (await planner._prepareContext()).injury;
+  const choose = async (operation, key) => action("injury", { dataset: { operation, key: key ?? (await view()).key } });
+  const roll = (margin, extra = {}) => {
+    GURPS.parselink = name => ({ action: { name } });
+    GURPS.performAction = async (data, target) => {
+      assert.equal(target, actor);
+      w.calls.push([data.name, data.mod]);
+      if (margin === null) return false;
+      data[ROLL_CHECK].rolled = true;
+      GURPS.lastTargetedRolls = { [token.id]: { thing: data.name, fromUser: game.user.id, margin, ...extra } };
+      return margin >= 0;
+    };
+  };
+  return { ...w, effects, notices, actor, view, choose, hp, roll, model: { token, combat, combatant: combat.combatant } };
+}
+
+test("injury prompts follow single HP drops, ignore unrelated updates and isolate encounters", async () => {
+  const w = await injured();
+  const config = w.settings.get("injuryMode");
+  assert.equal(config.default, "assisted");
+  assert.equal(config.scope, "world");
+  assert.ok(config.restricted);
+  w.hp(11);
+  w.hooks.preUpdateActor(w.actor, { system: { FP: { value: 2 } } });
+  assert.equal(await w.view(), undefined);
+  w.hp(6);
+  const first = await w.view();
+  assert.equal(first.hit.major, false);
+  assert.equal(first.hit.shock, 4);
+  w.hp(0);
+  assert.equal((await w.view()).more, 1);
+  assert.equal(w.notices.length, 2);
+  await w.choose("dismiss", first.key);
+  assert.equal((await w.view()).id, first.id);
+  await w.choose("dismiss");
+  assert.equal((await w.view()).check, "knockdown");
+  w.combat.id = "new";
+  w.hp(10);
+  assert.equal(await w.view(), undefined);
+  assert.deepEqual(w.effects, []);
+  const manual = await injured("manual");
+  manual.hp(-2);
+  assert.equal(await manual.view(), undefined);
+  assert.deepEqual(manual.notices, []);
+});
+
+test("Assisted handles canceled rolls, knockdown, existing statuses and recovery separately", async () => {
+  const w = await injured();
+  w.actor.statuses.add("shock2");
+  w.actor.statuses.add("prone");
+  w.hp(4);
+  const current = await w.view();
+  assert.ok(!current.canQueue);
+  assert.equal(current.shockStatus, 2);
+  w.roll(null);
+  await w.choose("roll");
+  assert.equal((await w.view()).key, current.key);
+  w.roll(-2);
+  await w.choose("roll");
+  assert.ok((await w.view()).hit.failed);
+  assert.deepEqual(w.effects, []);
+  await w.choose("apply");
+  assert.deepEqual(w.effects, [["stun", true]]);
+  assert.equal((await w.view()).check, "recovery");
+  w.roll(1);
+  await w.choose("roll");
+  assert.ok((await w.view()).clearStun);
+  await w.choose("clear");
+  assert.deepEqual(w.effects, [["stun", true], ["stun", false]]);
+  assert.equal(await w.view(), undefined);
+  assert.equal(w.actor.system.HP.value, 4);
+});
+
+test("Automatic updates missing statuses only after a check and retries recovery next turn", async () => {
+  const w = await injured("automatic");
+  w.hp(3);
+  w.roll(-1);
+  const key = (await w.view()).key;
+  await Promise.all([w.choose("roll", key), w.choose("roll", key)]);
+  assert.equal(w.calls.length, 1);
+  assert.deepEqual(w.effects, [["prone", true], ["stun", true]]);
+  assert.ok((await w.view()).hit.resolved);
+  await w.choose("dismiss");
+  await w.choose("roll");
+  assert.ok(!(await w.view()).check);
+  w.combat.round++;
+  w.roll(0);
+  await w.choose("roll");
+  assert.equal(await w.view(), undefined);
+  assert.deepEqual(w.effects.at(-1), ["stun", false]);
+  assert.ok(w.actor.statuses.has("prone"));
+});
+
+test("Consciousness follows the acting combatant once per round and allows a table ruling", async () => {
+  const w = await injured("automatic");
+  w.actor.system.HP.value = -12;
+  w.combat.combatant = w.guard;
+  assert.ok(!(await w.view()).check);
+  w.combat.combatant = w.model.combatant;
+  w.roll(0);
+  await w.choose("roll");
+  assert.deepEqual(w.calls, [["HT", "-1"]]);
+  assert.equal(await w.view(), undefined);
+  w.combat.round++;
+  w.roll(-1);
+  await w.choose("roll");
+  assert.ok((await w.view()).out);
+  await w.choose("wake");
+  await w.choose("skip");
+  assert.equal(await w.view(), undefined);
+  assert.deepEqual(w.effects, []);
+});
+
+test("Advanced supports special hit rulings and severe failure leaves recovery to the table", async () => {
+  const w = await injured();
+  w.hp(8);
+  assert.ok(!(await w.view()).canCheck);
+  w.action("jump", { dataset: { id: "injury", view: "advanced" } });
+  assert.ok((await w.view()).canCheck);
+  await w.choose("pass");
+  assert.ok(!(await w.view()).canCheck);
+  await w.choose("dismiss");
+  w.hp(2);
+  w.roll(-5);
+  await w.choose("roll");
+  assert.ok((await w.view()).out);
+  assert.deepEqual(w.effects, []);
+});
+
+test("Injury checks reject private, paused, stale and mid-roll changes", async () => {
+  const w = await injured("automatic");
+  w.hp(4);
+  w.roll(-2);
+  game.paused = true;
+  await w.choose("roll");
+  game.paused = false;
+  const read = game.settings.get;
+  game.settings.get = (s, k) => s === "core" ? "blindroll" : read(s, k);
+  await w.choose("roll");
+  assert.deepEqual(w.calls, []);
+  game.settings.get = read;
+  const original = GURPS.performAction;
+  GURPS.performAction = async (...args) => {
+    const result = await original(...args);
+    w.hp(3);
+    return result;
+  };
+  await w.choose("roll");
+  assert.equal((await w.view()).more, 1);
+  assert.equal((await w.view()).check, "knockdown");
+  assert.deepEqual(w.effects, []);
+  assert.match(w.warnings.at(-1), /turn changed/);
+  w.token.isOwner = false;
+  assert.equal(await w.view(), undefined);
+});
+
+test("Advanced injury checks pass one adjusted modifier and leave unrelated mental stun alone", async () => {
+  const w = await injured();
+  w.hp(3);
+  w.actor.statuses.add("mentalstun");
+  w.roll(2);
+  w.action("jump", { dataset: { id: "injury", view: "advanced" } });
+  const key = (await w.view()).key;
+  const button = { dataset: { operation: "roll", key },
+    closest: () => ({ querySelector: () => ({ reportValidity: () => true, value: "-5" }) }) };
+  await w.action("injury", button);
+  await w.action("injury", button);
+  assert.deepEqual(w.calls, [["HT", "-5"]]);
+  await w.choose("dismiss");
+  assert.equal(await w.view(), undefined);
+  assert.ok(w.actor.statuses.has("mentalstun"));
+});
+
+test("Shock before initiative is queued for the upcoming turn and a late click never spills into next round", async () => {
+  const { resolveInjury, injuryView } = await import("../scripts/injury.mjs");
+  const w = await injured();
+  w.combat.round = 3;
+  w.combat.turns.unshift(w.guard);
+  w.combat.combatant = w.guard;
+  w.hp(8);
+  const queued = [];
+  const actions = { fromToken: async () => ({ currentTurn: 3, getNextTurnEffects: () => [],
+    addToNextTurn(list) { queued.push([this.currentTurn, ...list]); } }) };
+  const add = () => resolveInjury(w.model, "shock", null, {}, actions, () => injuryView(w.model));
+  await add();
+  assert.deepEqual(queued, [[2, "shock2"]]);
+  w.hp(6);
+  w.combat.turn = 1;
+  w.combat.combatant = w.model.combatant;
+  await add();
+  assert.equal(queued.length, 1);
+  await w.choose("dismiss");
+  w.hp(4);
+  await add();
+  assert.deepEqual(queued[1], [3, "shock2"]);
+});
+
+test("Native shock queue is checked again before writing, and never stacks a second shock", async () => {
+  const { resolveInjury, injuryView, injuryEstimate } = await import("../scripts/injury.mjs");
+  assert.deepEqual(injuryEstimate(5, 20), { divisor: 2, major: false, shock: 2 });
+  const w = await injured();
+  w.hp(7);
+  const queue = ["shock1"];
+  const actions = { fromToken: async () => ({ getNextTurnEffects: () => queue, addToNextTurn: list => queue.push(...list) }) };
+  const add = () => resolveInjury(w.model, "shock", null, {}, actions, () => injuryView(w.model));
+  await add();
+  assert.deepEqual(queue, ["shock1"]);
+  queue.length = 0;
+  await add();
+  assert.deepEqual(queue, ["shock3"]);
+  assert.equal(await w.view(), undefined);
+});
+
 test("Basic keeps the forecast, saved modifiers and queue while reducing routine controls", async () => {
   const w = await setup({ targetId: "guard" });
   const view = () => w.planner._prepareContext();

@@ -1,3 +1,4 @@
+import { INJURY_MODES, captureInjury, injuryView, notifyInjury, resolveInjury } from "./injury.mjs";
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
 import { activeSpells, castingPlan, readCasting, spellCost, spellKey } from "./spellcasting.mjs";
 import { WAIT_MODES, TRIGGERS, RESPONSES, waitInputs, waitMode, currentWait, armWait, reactionModel,
@@ -54,6 +55,7 @@ let sceneYardFactor;
 let tokenForActor;
 let getSizeModifier;
 let planner;
+let nativeTokenActions;
 
 function sceneMeasure() {
   const units = (canvas.scene.grid.units ?? "").trim();
@@ -429,6 +431,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     actions: {
       toggleView: TurnPlanner.#toggleView,
       moreOptions: TurnPlanner.#moreOptions,
+      injury: TurnPlanner.#injury,
       jump: TurnPlanner.#jump,
       suggest: TurnPlanner.#queueSuggestion,
       prepRoll: TurnPlanner.#rollPreparation,
@@ -860,6 +863,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       grapple.references = grapple.topics.map(label => term(label, "grapple"));
       grapple.lookup = grlActive;
     }
+    const injury = injuryView(model, this.#advanced);
+    if (injury) {
+      injury.enabled = this.#canRollDefense(model) && !this.#confirmation;
+      if (this.#advanced) injury.references = ["Shock", "Major Wounds", "Knockdown and Stunning", "Consciousness"].map(label => term(label, "term"));
+    }
     const matches = await lookupRuleTerms([...ruleTerms.values()]);
     let rules = null;
     [...ruleTerms].forEach(([display, query], index) => {
@@ -994,7 +1002,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       saveWarning: this.#drafts.status(key) === "Draft saved for this session"
     };
     return {
-      key, turn, guided, damageReview, advanced, uiView, actorName: token.actor.name, portrait: token.document.texture.src,
+      key, turn, guided, damageReview, advanced, uiView, injury, actorName: token.actor.name, portrait: token.document.texture.src,
       navigation, prep, resources, grapple, canGrapple: maneuver.id === "attack", helpOpen: this.#helpOpen, movementSection: showMove || Boolean(draft.route),
       grapplingRuleset: GRAPPLING_CHOICES[game.settings.get(MODULE_ID, GRAPPLING_RULESET)] ?? GRAPPLING_CHOICES.basic,
       holds: grappleState(model, game.user.isGM),
@@ -1181,6 +1189,31 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#helpOpen = false;
     this.#focusSection = null;
     void this.render();
+  }
+
+  static async #injury(event, button) {
+    const model = this.#selection();
+    if (!this.#canRollDefense(model) || this.#confirmation || model.key !== this.#renderedKey) return;
+    const { operation, key } = button.dataset;
+    const fresh = () => {
+      const live = this.#selection();
+      if (live.key !== model.key || live.key !== this.#renderedKey || live.token?.actor !== model.token.actor || (game.paused && !game.user.isGM)) return;
+      const view = injuryView(live, this.#advanced);
+      if (view?.key === key) return view;
+    };
+    const input = button.closest?.(".gco-injury")?.querySelector("[name=injuryModifier]");
+    if (operation === "roll" && input && !input.reportValidity()) return;
+    this.#busy = "Reviewing injury…";
+    try {
+      await resolveInjury(model, operation, input?.value, event, nativeTokenActions, fresh);
+    } catch (error) {
+      console.warn("GURPS Combat Oracle | Injury review", error);
+      ui.notifications.warn("Check chat and current conditions before retrying injury review.");
+    } finally {
+      this.#busy = null;
+      this.#focusSection = "injury";
+      void this.render();
+    }
   }
 
   static #moreOptions() {
@@ -2592,6 +2625,12 @@ Hooks.once("init", () => {
     hint: "After confirmation, play queued movement and start planned checks or a direct attack. Damage and End turn stay manual."
   });
   if (game.system.id !== "gurps") return;
+  game.settings.register(MODULE_ID, "injuryMode", {
+    name: "Injury assistance", scope: "world", config: true, restricted: true, type: String,
+    choices: INJURY_MODES, default: "assisted", onChange: () => planner?.refresh(),
+    hint: "Manual hides injury prompts. Assisted offers checks and status buttons. Automatic also applies prone and physical stun after failed checks and clears stun on recovery. Rolls require a click."
+  });
+  Hooks.on("preUpdateActor", captureInjury);
   game.settings.register(MODULE_ID, "waitMode", {
     name: "Wait triggers", scope: "world", config: true, restricted: true, type: String,
     choices: WAIT_MODES, default: "assisted", onChange: () => planner?.refresh(),
@@ -2656,6 +2695,7 @@ Hooks.once("init", () => {
     "createWall", "deleteWall", "createRegion", "updateRegion", "deleteRegion", "createRegionBehavior",
     "updateRegionBehavior", "deleteRegionBehavior", "updateSetting", "moveToken"]) {
     Hooks.on(hook, (...args) => {
+      if (hook === "updateActor") notifyInjury(...args);
       if (hook === "updateCombatant") {
         notifyWait(...args);
         notifyContest(...args);
@@ -2679,7 +2719,10 @@ Hooks.once("ready", async () => {
   if (movement.status === "fulfilled") currentMove = movement.value.currentMove;
   if (modifiers.status === "fulfilled") getSizeModifier = modifiers.value.getSizeModifier;
   if (tokens.status === "fulfilled") tokenForActor = tokens.value.getTokenForActor;
-  if (actions.status === "fulfilled") installManeuverTracking(actions.value.TokenActions);
+  if (actions.status === "fulfilled") {
+    nativeTokenActions = actions.value.TokenActions;
+    installManeuverTracking(nativeTokenActions);
+  }
   if (lengths.status === "fulfilled") {
     const { Length } = lengths.value;
     sceneYardFactor = units => {
