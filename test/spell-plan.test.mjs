@@ -3,6 +3,31 @@ import test from "node:test";
 import { getSpells } from "../scripts/gurps.mjs";
 import { GRL_ID, findRuleReferences, grlEnabled, lookupRuleTerms, pdfReference } from "../scripts/rules-lookup.mjs";
 import { Drafts } from "../scripts/state.mjs";
+import { activeSpells, castingPlan, readCasting, spellKey } from "../scripts/spellcasting.mjs";
+
+test("saved casting restores valid overrides and timers, rejects corrupt rows and ticks on caster initiative", () => {
+  const spell = { id: "ward", label: "Ward", level: 20, casttime: "1 min", duration: "1 hour", cost: "3 FP", maintain: "2" };
+  const key = spellKey(spell);
+  const row = { id: "first", label: "Ward", duration: 3, due: 5, maintain: 0 };
+  const casting = readCasting(JSON.parse(JSON.stringify({
+    active: [row, row, { ...row, id: "bad", maintain: -1 }],
+    overrides: { [key]: { turns: -3, cost: "3", modifier: -1, penalty: 0 } },
+    progress: { key: "prior", round: 3, count: 2 }
+  })));
+  assert.equal(casting.active.length, 1);
+  assert.equal(casting.progress.count, 2);
+  assert.deepEqual(casting.overrides[key], { modifier: -1, penalty: 0 });
+  const combatant = {};
+  const model = { combatant, combat: { turns: [{}, combatant], round: 5, turn: 0 }, draft: { casting },
+    token: { actor: { system: { FP: { value: 4 } } }, document: { getFlag() {} } } };
+  const plan = castingPlan(model, spell, false);
+  assert.deepEqual([plan.turns, plan.duration, plan.cost, plan.maintain, plan.skill], [60, 3600, 1, 0, 19]);
+  assert.equal(activeSpells(model)[0].left, 1);
+  model.combat.turn++;
+  assert.equal(activeSpells(model)[0].dueNow, true);
+  model.combat.round++;
+  assert.equal(activeSpells(model)[0].expired, true);
+});
 
 test("the spell picker reads prepared sheet fields and includes spells in collapsed containers", () => {
   const actor = { system: { spells: {

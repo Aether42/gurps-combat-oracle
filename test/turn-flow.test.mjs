@@ -67,7 +67,7 @@ async function setup(draft = { targetId: "guard", attackChoices: { options: ["de
   // Skip PIXI overlays in the render hook.
   planner._onRender({ ...initial, target: null, selected: null }, {});
   return { action, initial, planner, combat, guard, token, calls, warnings, settings, hooks, ready: () => ready,
-    edit: (step, name, value) => change({ target: { name, value, checked: value === true, dataset: { step } } }),
+    edit: (step, name, value, spell) => change({ target: { name, value, checked: value === true, dataset: { step, spell } } }),
     automatic: () => automatic, toggle: checked => change({ target: { name: "autoExecute", checked } }),
     chooseManeuver: value => change({ target: { name: "maneuver", value } }) };
 }
@@ -956,6 +956,151 @@ test("a saved option follows the player from Basic through confirmation and init
 
 const queued = { maneuver: "move_and_attack", targetId: "guard",
   route: { origin: { x: 0, y: 0, elevation: 0, level: null }, points: [{ x: 3, y: 0 }] } };
+
+async function setupCaster(mode = "auto", overrides = {}) {
+  const w = await setup({ spellId: "ward", spellTargetId: "guard" });
+  const { token, action, edit, planner } = w;
+  const system = token.actor.system;
+  token.id = "caster";
+  system.spells = { a: { name: "Ward", uuid: "ward", level: 15, casttime: "1 second", duration: "2 sec",
+    cost: "4", maintain: "2", ...overrides } };
+  system.FP = { value: 8 };
+  token.actor.update = async data => { system.FP.value = data["system.FP.value"]; };
+  GURPS.Maneuvers = { getAllInPlayData: () => ({ attack: {}, concentrate: {} }) };
+  GURPS.findSkillSpell = () => system.spells.a;
+  foundry.utils.getProperty = (obj, path) => path.split(".").reduce((data, key) => data?.[key], obj);
+  const get = game.settings.get;
+  game.settings.get = (scope, key) => key === "resourceMode" ? mode : get(scope, key);
+  foundry.applications.api.DialogV2 = { confirm: async () => w.approve ?? true };
+  const rolls = [];
+  GURPS.performAction = data => {
+    rolls.push(data);
+    if (w.cancel) return false;
+    GURPS.lastTargetedRolls = { caster: { thing: "Ward", fromUser: game.user.id, ...w.result } };
+    return !w.fail;
+  };
+  w.chooseManeuver("concentrate");
+  const view = () => planner._prepareContext();
+  const cast = () => action("maneuverAction", { dataset: { id: "spell" } });
+  const adjust = (field, value) => edit(field, "casting", value, "ward");
+  const manage = (row, operation = "maintain") => action("activeSpell", { dataset: { id: row.ongoing[0].id, turn: row.turn, operation } });
+  return Object.assign(w, queueControls(w), { view, cast, adjust, manage, rolls, fp: system.FP });
+}
+
+test("casting counts consecutive turns, holds early rolls and preserves a canceled attempt", async () => {
+  const w = await setupCaster("auto", { casttime: "2 seconds" });
+  await w.confirm();
+  assert.equal((await w.view()).spellPlan.casting.remaining, 1);
+  await w.cast();
+  assert.equal(w.rolls.length, 0);
+  w.combat.round++;
+  await w.confirm();
+  assert.equal((await w.view()).spellPlan.casting.remaining, 0);
+  w.cancel = true;
+  await w.cast();
+  assert.equal(w.fp.value, 8);
+  w.cancel = false;
+  await Promise.all([w.cast(), w.cast()]);
+  await w.cast();
+  assert.equal(w.rolls.length, 2);
+  assert.equal(w.fp.value, 5);
+  const view = await w.view();
+  assert.equal(view.ongoing.length, 1);
+  assert.equal(view.ongoing[0].target, "Guard");
+  assert.equal(view.spellPlan.casting.spent, true);
+  await w.action("undoResources", { dataset: { id: view.resources.receipt.id } });
+  assert.equal(w.fp.value, 8);
+});
+
+test("lost concentration clears progress and a changed target starts a new sequence", async () => {
+  const w = await setupCaster("auto", { casttime: "2" });
+  await w.confirm();
+  w.token.document.getFlag = (_, id) => id === "maneuverInterruption" ? { combat: "combat", concentrate: 1 } : null;
+  assert.equal((await w.view()).spellPlan.casting.count, 0);
+  w.combat.round++;
+  await w.confirm();
+  assert.equal((await w.view()).spellPlan.casting.remaining, 1);
+  w.combat.round++;
+  await w.action("target", { dataset: { id: "" } });
+  await w.confirm();
+  assert.equal((await w.view()).spellPlan.casting.remaining, 1);
+  await w.cast();
+  assert.equal(w.rolls.length, 0);
+});
+
+test("an FP change during the native roll suppresses the second deduction", async () => {
+  const w = await setupCaster();
+  await w.confirm();
+  GURPS.performAction = () => { w.fp.value = 5; return true; };
+  await w.cast();
+  assert.equal(w.fp.value, 5);
+  assert.match(w.warnings.at(-1), /changed/);
+  assert.equal((await w.view()).ongoing.length, 1);
+});
+
+test("maintenance survives a maneuver change and charges only once on the due turn", async () => {
+  const w = await setupCaster("confirm");
+  await w.confirm();
+  await w.cast();
+  const early = await w.view();
+  await w.manage(early);
+  assert.equal(w.fp.value, 5);
+  w.combat.round += 2;
+  w.chooseManeuver("attack");
+  const due = await w.view();
+  assert.ok(!due.spellPlan && due.maintenanceDue);
+  w.approve = false;
+  await w.manage(due);
+  assert.ok((await w.view()).maintenanceDue);
+  w.approve = true;
+  await Promise.all([w.manage(due), w.manage(due)]);
+  await w.manage(due);
+  assert.equal(w.fp.value, 4);
+  assert.equal((await w.view()).ongoing[0].left, 2);
+  w.combat.round += 3;
+  const expired = await w.view();
+  assert.ok(expired.ongoing[0].expired);
+  await w.manage(expired, "dismiss");
+  assert.equal((await w.view()).ongoing.length, 0);
+});
+
+test("variable spell overrides are final, active penalties and other modifiers reach the roll once", async () => {
+  const w = await setupCaster("preview", { cost: "1–4", duration: "Variable" });
+  assert.equal((await w.view()).spellPlan.casting.cost, null);
+  w.adjust("cost", "3");
+  w.adjust("duration", "10");
+  w.adjust("maintain", "0");
+  assert.equal((await w.view()).spellPlan.casting.cost, 3);
+  await w.confirm();
+  await w.cast();
+  w.combat.round++;
+  w.adjust("modifier", "-2");
+  await w.confirm();
+  assert.equal((await w.view()).spellPlan.casting.skill, 12);
+  await w.cast();
+  assert.equal(w.rolls[1].mod, "-3");
+  assert.equal(w.fp.value, 8);
+  assert.equal((await w.view()).ongoing.length, 2);
+});
+
+test("casting checks affordability, skips critical success costs and leaves failed rolls inactive", async () => {
+  const w = await setupCaster();
+  w.adjust("cost", "12");
+  await w.confirm();
+  await w.cast();
+  assert.equal(w.rolls.length, 0);
+  w.adjust("cost", "");
+  w.result = { isCritSuccess: true };
+  await w.cast();
+  assert.equal(w.fp.value, 8);
+  w.combat.round++;
+  w.result = {};
+  w.fail = true;
+  await w.confirm();
+  await w.cast();
+  assert.equal((await w.view()).ongoing.length, 1);
+  assert.equal(w.fp.value, 8);
+});
 
 async function spending(mode = "confirm", options = ["mighty"]) {
   const world = await setup({ targetId: "guard", attackChoices: { options } });

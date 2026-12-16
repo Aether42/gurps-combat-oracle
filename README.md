@@ -11,7 +11,7 @@ GURPS Combat Oracle is a standalone Foundry VTT module for the GURPS 4th Edition
 
 For manual installation, extract a developer ZIP or a ZIP from [GitHub Releases](https://github.com/Aether42/gurps-combat-oracle/releases) into `Data/modules/gurps-combat-oracle/` under Foundry’s **User Data Path** and restart Foundry. From a source checkout, copy `module.json`, `scripts/`, `styles/`, and `templates/` there. `module.json` should sit directly inside `gurps-combat-oracle/`.
 
-## First turn in dev.24
+## First turn in dev.25
 
 Use the numbered buttons above the draft to jump between sections. A check mark means a choice is set. Movement is optional. **?** opens a short guide for the current maneuver. The shortcut beside **Use plan** takes you to the next choice, such as a missing target or a path that needs attention.
 
@@ -42,7 +42,7 @@ The GM chooses **Resource expenditure** in the module settings. **Confirm deduct
 
 1. Check **Resources** under the selected attack. For ammunition, choose the corresponding carried stack or leave **Track manually** selected. Each queue step remembers its own stack. The forecast includes all remaining steps, even conditional ones. A shortfall warns in Preview and stops the affected step in either deduction mode. GCO never automatically makes a balance negative.
 2. To track equipment readiness, set the entry to **Ready**. A completed roll changes it to **Needs Ready**. Restore it in Resources on the attack or Ready maneuver when the table agrees. **Untracked** disables the check. This state and bow preparation are local to the combatant’s draft and persist across turns and reloads. They do not change sheet equipment flags or tracker readiness.
-3. A completed hit or miss uses the planned quantity. Canceled rolls, skipped steps, preparation checks and damage rolls cost nothing. GCO charges per-strike FP once per completed attack and tracks per-turn options separately in the current browser. Movement alone, spells and actions taken outside GCO require manual accounting.
+3. A completed hit or miss uses the planned quantity. Canceled rolls, skipped steps, preparation checks and damage rolls cost nothing. GCO charges per-strike FP once per completed attack and tracks per-turn options separately in the current browser. Spell costs follow the casting workflow below. Movement alone and actions taken outside GCO require manual accounting.
 4. GCO compares sheet values before and after a roll and checks again before writing. A changed balance is left alone. Review skipped deductions before resuming a queue. Use one client per acting combatant to avoid simultaneous updates.
 5. **Undo last deduction** restores only the most recent GCO sheet changes for this combatant in the current browser session. It requires unchanged balances and the same inventory entry. It does not rewind dice, preparation, readiness, or any other module’s deductions.
 
@@ -160,7 +160,7 @@ The **Maneuver** menu in either view lists the Game Aid’s enabled choices, inc
 
 - **Attack** and the applicable All-Out Attack forms offer separate attack and damage rolls. **Move** offers queued movement, and **Do Nothing** offers **End turn**.
 - **Feint** and **All-Out Attack (Feint)** use the selected sheet combat skill. Choose a solo check or shared contest. Resolve any follow-up attack separately.
-- **Concentrate** rolls the selected sheet spell. The Game Aid handles the roll, and the player resolves casting time, costs, and spell effects.
+- **Concentrate** tracks the selected spell across turns. Review the estimated costs, roll through the Game Aid when ready, then resolve spell effects at the table.
 - **Aim**, **Evaluate**, and **Wait** can set the planned target. Resolve the Wait trigger at the table. **Ready** and **Suppression Fire** open the Game Aid sheet for their actions.
 - **Change Posture** applies the selected posture through the Game Aid. **All-Out Defense** forms offer their corresponding defense rolls while the maneuver is active, including on an opponent’s turn.
 
@@ -187,6 +187,19 @@ To check the comparison, give the Guard Dodge 8, Parry 10, Block 11, Torso DR 4,
 - **Mighty Blow** adds +2 damage or +1 per damage die, whichever is greater. **Flurry of Blows** requires Rapid Strike and halves its penalty, rounding in the attacker’s favor. Each costs 1 FP per strike. **Giant Step**, **Great Lunge**, and **Heroic Charge** each cost 1 FP and preview an extra Step, extended melee reach, or removal of the melee Move and Attack penalty and cap. Choose one offensive extra-effort option. [GURPS Basic Set, pp. 357 and 365](https://warehouse23.com/collections/gurps/products/gurps-basic-set-characters-and-campaigns) · [GURPS Martial Arts, p. 131](https://warehouse23.com/products/gurps-martial-arts)
 
 ## Spell planning and rule references
+
+### Casting and maintenance
+
+Confirm **Concentrate** each turn with the same spell and target. The casting preview includes the current confirmed turn. The Game Aid progress display counts completed turns. Changing the cast, missing a turn or losing concentration interrupts the sequence. When ready, choose **Roll selected spell**. Canceling the dialog keeps the attempt available. A completed roll uses the turn.
+
+- Simple numeric casting times and durations use one second per combat turn. Common minute, hour and day units are converted. Enter **Casting turns** for adjusted times or unusual spells. When time is unknown, the table decides when to roll.
+- For simple FP costs GCO estimates one point of savings per five skill levels above 10, using the prepared sheet skill. See [GURPS Update, Magic](https://www.sjgames.com/gurps/resources/4eupdate.pdf#page=23). Change **Skill saving** for exceptions. **Final FP** and **Maintain FP** override the estimates directly. Enter zero for a free cost. Leave variable costs blank to handle them manually.
+- Successful casts and maintenance use **Resource expenditure**. Preview leaves FP untouched. Confirm asks before spending. Automatic deducts the known amount. A recognized critical success costs no FP. Resolve failed rolls, hidden outcomes, unusual energy sources and spell effects manually. Undo restores only the latest sheet deduction.
+- A successful spell with a positive duration appears under **Active spells** on every maneuver. Set duration to zero before rolling to skip tracking. Check the target and dismiss any resisted or ended effect. Each unexpired entry contributes one point to **Active penalty** by default. Override the total or enter an **Other modifier** to reflect table rulings and existing Game Aid modifiers.
+- Timers advance at the caster’s initiative. For a known maintenance cost, **Maintain** renews the duration on the due turn. Declining payment leaves it due. It expires at the next caster turn if unpaid. Without a maintenance cost, the spell expires when its timer ends. Use **Dismiss** or **Clear** to remove the local record.
+- Progress, active spells and overrides stay in this browser’s encounter draft for the selected combatant. Use one client for the caster. These timers do not create Foundry effects or continue outside the encounter.
+
+### Spell selection and references
 
 1. Choose **Concentrate** in Basic or Advanced, then choose a spell from your sheet in **Spell plan**. The planner shows recorded spell skill, casting time, costs, duration, class, college, resistance, and notes as available. Choose **Target** to pick a visible token or yourself. Healing spells start with the **Friendly** filter. Other spells start with **All**.
 2. Confirm the plan and click **Roll selected spell** to select the planned token in Foundry and open the Game Aid roll. You can leave the GCO target blank for the usual Game Aid targeting workflow. GCO saves the spell and its target in your private draft separately from your attack target. [GURPS 4e Game Aid](https://foundryvtt.com/packages/gurps)

@@ -274,6 +274,8 @@ export function getSpells(actor) {
       .some(value => /^healing(?: college)?$/i.test(value.trim())) || /^(?:minor|major|great|instant|mass) healing\b/i.test(spellName));
     spells.push({
       id, path, label: name, originalName, healing, details: castingDetails,
+      level, casttime: spellText(entry.casttime), duration: spellText(entry.duration),
+      cost: spellText(entry.cost), maintain: spellText(entry.maintain),
       notes: spellText(entry.notes), pageReference: spellText(entry.pageref)
     });
   }

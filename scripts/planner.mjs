@@ -1,4 +1,5 @@
 import { attackDetails, planNavigation, planSummary, turnPhase } from "./turn-display.mjs";
+import { activeSpells, castingPlan, readCasting, spellCost, spellKey } from "./spellcasting.mjs";
 import { RESOURCE_MODES, ammoFor, expenditure, inventory, resourceKey, settle, totals, undoExpenditure } from "./resources.mjs";
 import { defenseResult, defenseTarget, defenseView, notifyDefense, privateRoll, requestReason, respondDefense, sendDefense } from "./active-defense.mjs";
 import { attackModifiers, attackHandoff, circumstances, performAttack } from "./attack-modifiers.mjs";
@@ -413,6 +414,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       queueEdit: TurnPlanner.#queueEdit,
       queueRun: TurnPlanner.#queueRun,
       undoResources: TurnPlanner.#undoResources,
+      activeSpell: TurnPlanner.#activeSpell,
       hold: TurnPlanner.#hold,
       planHold: TurnPlanner.#planHold,
       toggleReadiness: TurnPlanner.#toggleReadiness,
@@ -720,7 +722,15 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     const spellPlan = maneuver.id === CONCENTRATE
       ? { open: this.#spellsOpen, name: spell?.label, spells: choices(spells, spell?.id), targetPicker } : null;
+    const ongoing = activeSpells(model).map(item => {
+      const plan = spellCost(token.actor, item.label, item.maintain);
+      return { ...item, trackable: item.maintain != null, warning: item.dueNow && plan.warning,
+        canPay: this.#canAct(model) && item.dueNow && !resourceReason(plan) };
+    });
     if (spell && this.#spellsOpen) {
+      spellPlan.id = spell.id;
+      spellPlan.casting = castingPlan(model, spell, confirmed);
+      spellPlan.mode = RESOURCE_MODES[mode];
       spellPlan.term = term(spell.label, "spell", spell.originalName);
       spellPlan.details = spell.details;
       spellPlan.notes = spell.notes;
@@ -822,6 +832,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       : selected.route ? "Suggested approach" : "Now";
     let summary = this.#confirmation === turn && planSummary({ selected, target: targetPicker?.target,
       attack, location, special, attackPlan, options: details?.options });
+    if (summary && spell) {
+      const planned = castingPlan(model, spell, true);
+      summary.push(planned.progressLabel, planned.cost == null ? "Resolve FP manually" : `On success · ${planned.cost} FP · ${RESOURCE_MODES[mode]}`);
+      if (planned.plan.warning) summary.push(planned.plan.warning);
+    }
     if (summary && grapple) {
       summary.push(`${grapple.ruleset} · ${grapple.label}`, grapple.check
         ? `${grapple.check.label} · ${grapple.level} · ${grapple.chance} roll success` : "No roll selected");
@@ -898,6 +913,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       executionHint = "Waiting for defense. Ending the turn expires this request.";
     }
     if (damageReview) executionHint = block || (damageReview.shared ? "Apply injury in the Game Aid." : "Resolve defense at the table before rolling damage.");
+    if (!this.#busy && ongoing.some(item => item.dueNow)) executionHint = "Spell maintenance due. Review Active spells before ending your turn.";
     const blockers = confirmed && !queue.pending && !damageReview ? [
       { label: "Play move", reason: showMove && moveHint },
       ...buttons.filter(button => button.disabled),
@@ -924,7 +940,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       forecastLabel: attackPlan && preview.roll && `${positionLabel} · Skill ${preview.roll.skill} · ${percent.format(preview.roll.chance)} roll success`,
       canSetReadiness: !this.#busy && canSetReadiness(combatant) && !this.#readinessPending.has(key),
       maneuvers: options, selected, attack, attacks: choices(attackEntries, attack?.id),
-      locations: choices(locationOptions, location?.id), locationMissing: !location, comparison, spellPlan,
+      locations: choices(locationOptions, location?.id), locationMissing: !location, comparison, spellPlan, ongoing,
+      maintenanceDue: ongoing.some(item => item.dueNow),
       target: targetPicker?.target, targetPicker: targetPlan ? targetPicker : null, editing: !this.#busy, maneuverEditing,
       feintSkills: feintSkills && choices(feintSkills, draft.feintSkill), postures: postures && choices(postures, draft.posture),
       grid, gridName: grid.isHexagonal ? "Hex" : grid.isGridless ? "Gridless" : "Square",
@@ -998,6 +1015,17 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     part.addEventListener("change", event => {
       const { name, value } = event.target;
+      if (name === "casting") {
+        const model = this.#selection();
+        if (!model.draft || !model.pickSpellTarget || this.#busy) return;
+        const spell = getSpells(model.token.actor).find(item => item.id === model.draft.spellId);
+        if (!spell || event.target.dataset.spell !== spell.id) return;
+        const id = spellKey(spell);
+        const { casting } = model.draft;
+        const edits = { ...casting.overrides[id], [event.target.dataset.step]: number(value) };
+        this.#update({ casting: readCasting({ ...casting, overrides: { ...casting.overrides, [id]: edits } }) });
+        return;
+      }
       if (name?.startsWith("defense.")) {
         const model = this.#selection();
         if (!model.key || model.key !== this.#renderedKey || !this.#canRollDefense(model)) return;
@@ -1590,6 +1618,8 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const plannedGrapple = autoGrapple && currentGrapple(model);
     const automatic = offerAuto && this.#automatic && !game.paused;
     const plannedAttack = autoAttack && draftAttack(model);
+    const spell = model.pickSpellTarget && getSpells(model.token.actor).find(item => item.id === model.draft.spellId);
+    const cast = spell && castingPlan(model, spell, true);
     if (offerAuto && this.#automatic !== (game.settings.get(MODULE_ID, AUTO_EXECUTE) !== false)) {
       void game.settings.set(MODULE_ID, AUTO_EXECUTE, this.#automatic).catch(() =>
         ui.notifications?.warn("Could not save the execution preference."));
@@ -1609,6 +1639,10 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#applied.set(model.key, { turn: model.turn, maneuver: model.draft.maneuver,
         guided: game.settings.get(MODULE_ID, "guidedDamage") === true });
       this.#hits.delete(model.key);
+      const { casting } = model.draft;
+      const progress = cast && !cast.spent && !lostConcentration(model.combat, model.token)
+        ? { key: cast.key, round: cast.round, count: cast.count } : null;
+      if (progress || casting.progress) this.#drafts.update(model.key, { casting: { ...casting, progress } });
       await whisperPlan(model);
       const steps = plannedSteps(model.draft);
       if (steps.length) {
@@ -2039,6 +2073,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
     const selected = spell ? special.spell : special.feint;
     if (!selected) return spell ? "Choose a sheet spell." : "Choose the combat skill for your Feint.";
     if (spell && model.draft.spellTargetId && !target) return "Choose a visible spell target or clear the saved target.";
+    if (spell) {
+      const cast = castingPlan(model, selected, Boolean(this.#confirmedManeuver(model)));
+      const reason = cast.reason || resourceReason(cast.plan);
+      if (reason) return reason;
+    }
     if (!spell && !target) return "Choose the opponent for your Feint.";
     const sheetEntry = foundry.utils.getProperty(actor.system, selected.path);
     if (!sheetEntry || GURPS.findSkillSpell?.(actor.system, selected.label, !spell, spell) !== sheetEntry) {
@@ -2089,13 +2128,72 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         type: "skill-spell", name: (spell ? special.spell : special.feint).label,
         isSpellOnly: spell, isSkillOnly: !spell, desc: spell ? undefined : "Feint"
       };
-      await GURPS.performAction({ ...roll, blindroll: rollIsBlind(event) }, actor, event);
+      if (spell) await this.#castSpell(model, special.spell, roll, event);
+      else await GURPS.performAction({ ...roll, blindroll: rollIsBlind(event) }, actor, event);
     } catch (error) {
       console.error("GURPS Combat Oracle | Maneuver action failed", error);
       ui.notifications?.error("The Game Aid could not complete this maneuver action.");
     } finally {
       this.#busy = null;
       this.refresh();
+    }
+  }
+
+  async #castSpell(model, spell, roll, event) {
+    const { token, key, draft, target } = model;
+    const live = this.#selection();
+    if (live.key !== key || live.turn !== model.turn || live.target?.token !== target?.token
+      || !token.isOwner || !token.actor.isOwner || !live.pickSpellTarget || draft.spellId !== spell.id
+      || token.actor.system.conditions.maneuver !== CONCENTRATE || (game.paused && !game.user.isGM)
+      || pendingConcentration(model.combat, token) || lostConcentration(model.combat, token)) return;
+    const cast = castingPlan(model, spell, true);
+    if (cast.reason || resourceReason(cast.plan)) return;
+    const mode = resourceMode();
+    const previous = GURPS.lastTargetedRolls?.[token.id];
+    const completion = { rolled: false };
+    const blindroll = rollIsBlind(event);
+    if (cast.modifier) Object.assign(roll, { mod: String(cast.modifier), desc: "GCO · spell modifiers" });
+    const success = await performAttack(GURPS, { ...roll, blindroll, [ROLL_CHECK]: completion }, token.actor, event);
+    const last = GURPS.lastTargetedRolls?.[token.id];
+    const result = last && last !== previous && last.fromUser === game.user.id
+      && [spell.label, spell.label.replace(/\[[^\]]*\]/g, "").trim()].includes(last.thing) ? last : null;
+    if (success !== true && !completion.rolled && !result) return;
+    const casting = { ...draft.casting, progress: null, rolled: cast.round };
+    const modeKey = game.settings.settings?.has("core.messageMode") ? "messageMode" : "rollMode";
+    const hidden = !game.user.isGM && (blindroll || result?.isBlind || ["blind", "blindroll"].includes(game.settings.get("core", modeKey)));
+    if (!hidden && success === true && cast.duration) {
+      casting.active = [...casting.active, { id: foundry.utils.randomID(), label: spell.label, target: target?.name ?? "",
+        duration: cast.duration, due: cast.round + cast.duration, maintain: cast.maintain }];
+    }
+    this.#drafts.update(key, { casting });
+    if (hidden || success !== true || cast.cost == null) {
+      ui.notifications.warn("Spell rolled. Resolve this outcome and any FP cost at the table.");
+    } else if (!result?.isCritSuccess) await this.#recordCosts(model, cast.plan, mode);
+  }
+
+  static async #activeSpell(_event, button) {
+    const model = this.#selection();
+    const { key, draft, turn, token } = model;
+    const { id, operation } = button.dataset;
+    if (!key || key !== this.#renderedKey || this.#busy || turn !== button.dataset.turn || !token.actor.isOwner) return;
+    const item = activeSpells(model).find(row => row.id === id);
+    if (!item) return;
+    const { casting } = draft;
+    if (operation === "dismiss") {
+      return this.#update({ casting: { ...casting, active: casting.active.filter(row => row.id !== id) } });
+    }
+    if (operation !== "maintain" || !item.dueNow || !this.#canAct(model)) return;
+    const plan = spellCost(token.actor, `Maintain ${item.label}`, item.maintain);
+    if (resourceReason(plan)) return ui.notifications.warn(plan.warning);
+    this.#busy = "Maintaining spell…";
+    void this.render();
+    try {
+      if (!await this.#recordCosts(model, plan, resourceMode())) return;
+      const active = casting.active.map(row => row.id === id ? { ...row, due: row.due + row.duration } : row);
+      this.#drafts.update(key, { casting: { ...casting, active } });
+    } finally {
+      this.#busy = null;
+      void this.render();
     }
   }
 
@@ -2113,11 +2211,11 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
       if (plan.ready === "ready") {
         this.#drafts.update(key, { readiness: { ...draft.readiness, [plan.key]: "spent" } });
       }
-      if (!plan.costs.length || mode === "preview") return;
+      if (!plan.costs.length || mode === "preview") return true;
       const once = plan.costs.find(cost => cost.once)?.once;
       if (once) this.#drafts.update(key, { effortTurns: { ...draft.effortTurns, [once]: model.turn } });
       const allowed = () => token.actor.isOwner && token.isOwner && this.#selection().key === key
-        && resourceMode() === mode;
+        && this.#selection().turn === model.turn && resourceMode() === mode;
       if (!allowed()) throw new Error("Selection, permissions or expenditure setting changed");
       const receipt = await settle(token.actor, plan, mode, async costs => {
         const escape = foundry.utils.escapeHTML;
@@ -2141,6 +2239,7 @@ class TurnPlanner extends HandlebarsApplicationMixin(ApplicationV2) {
         const run = this.#runs.get(key);
         if (run?.running) run.pause = true;
       }
+      return !receipt.notes.length;
     } catch (error) {
       // The native roll has completed. A bookkeeping failure must not retry it.
       console.error("GURPS Combat Oracle | Resource check failed", error);

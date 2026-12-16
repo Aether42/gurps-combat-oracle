@@ -88,7 +88,7 @@
         {{#if movementSection}}<p><b>Move</b> by queuing a path first. Plot path lets you click waypoints or drag a preview. Escape finishes plotting.</p>{{/if}}
         {{#if attackPlan}}<p><b>Attack</b> shows roll success. Open Compare attacks to account for a defense or pin a second choice.</p>{{/if}}
         {{#if prep}}<p><b>Prep</b> tracks optional checks for this bow across turns. Choose the sheet skills and modifiers your table uses. Mark complete records a table ruling without rolling.</p>{{/if}}
-        {{#if spellPlan}}<p><b>Spell</b> lets you select a sheet spell and an optional target. Roll it after confirmation.</p>{{/if}}
+        {{#if spellPlan}}<p><b>Spell</b> tracks consecutive Concentrate plans with the same spell and target. Review costs before rolling. Maintain or dismiss ongoing spells on your turn.</p>{{/if}}
         <p><b>Use plan</b> opens a review on your turn. Uncheck Execute automatically to move and act one step at a time.</p>
         <p><b>End turn</b> advances initiative and clears Ready. It can skip an unfinished plan.</p>
         <p><b>Grappling</b> uses {{grapplingRuleset}}. Choose Attack, then Grappling to plan your side of a check. Resolve opposition and effects at the table.</p>
@@ -268,6 +268,22 @@
       </label>
     {{/if}}
 
+    {{#if ongoing}}
+      <section class="gco-grapple gco-ongoing" data-section="ongoing" aria-label="Active spells" tabindex="-1">
+        <h3>Active spells</h3>
+        {{#each ongoing}}
+          <div>
+            <strong>{{label}}{{#if target}} · {{target}}{{/if}}</strong>
+            <p class="{{#if dueNow}}gco-missing{{else}}gco-muted{{/if}}">{{status}}{{#if trackable}} · {{maintain}} FP to maintain{{/if}}</p>
+            {{#if warning}}<small class="gco-missing">{{warning}}</small>{{/if}}
+            <div class="gco-action-row">
+              {{#if dueNow}}<button type="button" data-action="activeSpell" data-operation="maintain" data-turn="{{../turn}}" data-id="{{id}}" {{#unless canPay}}disabled{{/unless}}>Maintain</button>{{/if}}
+              <button type="button" class="gco-link" data-action="activeSpell" data-operation="dismiss" data-turn="{{../turn}}" data-id="{{id}}" {{#unless ../editing}}disabled{{/unless}}>{{#if expired}}Clear{{else}}Dismiss{{/if}}</button>
+            </div>
+          </div>
+        {{/each}}
+      </section>
+    {{/if}}
     {{#if progress.rows}}
       <dl class="gco-maneuver-progress" aria-label="Maneuver progress">
         {{#each progress.rows}}<div><dt>{{label}}</dt><dd>{{value}}</dd></div>{{/each}}
@@ -299,6 +315,21 @@
           {{> gcoTargetPicker spellPlan.targetPicker}}
           {{#if spellPlan.name}}
             <strong>{{> gcoTerm spellPlan.term}}</strong>
+            {{#with spellPlan.casting}}
+              <div class="gco-forecast gco-casting" role="status">
+                <strong>{{#if spent}}Rolled this turn{{else}}{{progressLabel}}{{/if}}</strong>
+                {{#if skill}}<p>Skill {{skill}} · active penalty {{penalty}} · net modifier {{modifier}}</p>{{/if}}
+                <p>{{#if (eq cost null)}}Manual FP cost{{else}}Cast for {{cost}} FP{{#unless (eq plan.remaining null)}} · {{plan.remaining}} left{{/unless}}{{/if}} · {{../spellPlan.mode}}</p>
+                {{#if plan.warning}}<small class="gco-missing">{{plan.warning}}</small>{{/if}}
+                {{#if duration}}<p>Track {{duration}} turn{{#unless (eq duration 1)}}s{{/unless}}{{#unless (eq maintain null)}} · maintain for {{maintain}} FP{{/unless}}</p>{{/if}}
+              </div>
+              <div class="gco-compare-inputs gco-cast-fields">
+                {{#each fields}}
+                  <label>{{label}}<input name="casting" type="number" step="1" data-step="{{name}}" data-spell="{{../../spellPlan.id}}" value="{{value}}" placeholder="{{placeholder}}" {{#unless (eq min null)}}min="{{min}}"{{/unless}} {{#unless ../../editing}}disabled{{/unless}}></label>
+                {{/each}}
+              </div>
+              <small class="gco-muted">Blank fields use sheet estimates. Enter final FP costs after reductions. Set duration to 0 to skip tracking.</small>
+            {{/with}}
             {{#if spellPlan.details}}
               <dl class="gco-spell-details">
                 {{#each spellPlan.details}}<div><dt>{{label}}</dt><dd>{{value}}</dd></div>{{/each}}
@@ -805,6 +836,7 @@
         {{#if confirmed}}<button type="button" class="gco-end-turn {{#if primaryEnd}}gco-primary{{/if}}" data-action="endTurn" data-turn="{{turn}}" title="{{#if endHint}}{{endHint}}{{else}}Advance initiative in the Combat Tracker{{/if}}" {{#unless canEndTurn}}disabled{{/unless}}>End turn</button>{{/if}}
         {{/if}}
       </div>
+      {{#if maintenanceDue}}<button type="button" class="gco-link" data-action="jump" data-id="ongoing">Review maintenance</button>{{/if}}
       {{#if executionHint}}<p class="gco-muted" role="status">{{executionHint}}</p>{{/if}}
       {{#each blockers}}<p class="gco-muted">{{label}} · {{reason}}</p>{{/each}}
     </section>
